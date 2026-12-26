@@ -94,4 +94,4 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "lepro-wled ${GITHUB_REF_NAME#v}" --generate-notes
+        run: find files -type f -exec gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "lepro-wled ${GITHUB_REF_NAME#v}" --generate-notes {} +
