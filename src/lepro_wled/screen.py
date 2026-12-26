@@ -10,11 +10,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import mss
+from lepro_bluetooth.protocol import BLACK, Color
 from PIL import Image, ImageDraw, ImageFilter
 
 from .grab import HIGH, WIDE, Full, Shared, Shrunk, small
 from .light import Light, Unreachable
-from .protocol import BLACK, Color
 from .wled import hexed
 
 log = logging.getLogger(__name__)

@@ -126,6 +126,8 @@ This was tried with Hyperion 2.1.2-beta.1 on Windows, on the same computer, with
 
 Your scenes appear as WLED presets.
 
+To control the strip from Home Assistant without this server, use [lepro-ha](https://github.com/alexistb2904/lepro-ha) instead. Not both at once: the strip accepts one connection.
+
 **Port 80.** Home Assistant only talks to WLED on port 80. The server uses that port when it is free and falls back to 8480 when it isn't, and the page tells you. On Windows, IIS or another web server is the usual reason. On Linux, a normal user can't open port 80 by default. This command allows it until the next restart:
 
 ```sh
@@ -204,7 +206,7 @@ Not tested yet:
 ## More
 
 - [docs/API.md](docs/API.md): control the strip from your own scripts.
-- [docs/PROTOCOL.md](docs/PROTOCOL.md): how the strip talks, what is confirmed and what is not.
+- [lepro-bluetooth](https://github.com/alexistb2904/lepro-bluetooth): the Python library that talks to the strip, with the notes on its protocol.
 - [CONTRIBUTING.md](CONTRIBUTING.md): report a model or change the code.
 
 MIT license. Lepro is a trademark of its owner, and WLED is a separate project.

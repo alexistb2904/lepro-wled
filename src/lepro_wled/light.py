@@ -8,9 +8,10 @@ import time
 from collections import deque
 from collections.abc import Callable, Sequence
 
-from . import client, correct, protocol
-from .client import Found, State, Strip, Unreachable, read_state
-from .protocol import BLACK, Color
+from lepro_bluetooth import client, correct, protocol
+from lepro_bluetooth.client import Found, State, Strip, Unreachable, read_state
+from lepro_bluetooth.protocol import BLACK, Color
+
 from .settings import Settings
 
 log = logging.getLogger(__name__)
@@ -172,7 +173,7 @@ class Light:
 
     def _adopt(self, raw: dict) -> None:
         self.sent.update(raw)
-        raw = raw | {key: asked for key, (sent, asked) in self.tuned.items() if str(raw.get(key)).upper() == sent.upper()}
+        raw = correct.asked(raw, self.tuned)
         if self.driver:
             self._fresh.set()
         if self.driver and self.rest:
@@ -251,14 +252,6 @@ class Light:
             self.rest = target
         self.changed()
 
-    def _bright(self, mode: int, level: float, points: dict) -> dict:
-        level = max(0.0, min(1.0, level))
-        if mode == protocol.WHITE:
-            return {"d3": max(10, round(level * 1000))}
-        if mode == protocol.COLOR:
-            return {"d5": str(points.get("d5") or "").ljust(8, "0")[:8] + f"{protocol.dim(level):04X}"}
-        return {"d52": protocol.dim(level)}
-
     async def change(
         self, on: bool | None = None, level: float | None = None, kelvin: float | None = None, scene: str | None = None, look: dict | None = None
     ) -> None:
@@ -271,7 +264,7 @@ class Light:
         if level is None and (mode != self.rest.get("d2") or "d5" in patch):
             level = self.level
         if level is not None:
-            patch |= self._bright(mode, level, self.rest | patch)
+            patch |= protocol.brightness(mode, level, self.rest | patch)
         if on is not None:
             patch["d1"] = int(on)
         if patch:
@@ -292,7 +285,7 @@ class Light:
             if self.rest.get("d2") == protocol.MUSIC:
                 await self._put({"d2": self.before})
             return
-        level = self._bright(protocol.MUSIC, self.level, {})
+        level = protocol.brightness(protocol.MUSIC, self.level, {})
         if self.rest.get("d2") != protocol.MUSIC:
             self.before = self.rest.get("d2", protocol.SCENE)
         self.sensed = {"source": source, "animation": animation, "sensitivity": sensitivity}

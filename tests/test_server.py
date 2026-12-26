@@ -8,8 +8,9 @@ import aiohttp
 import pytest
 from aiohttp import web
 from conftest import until
+from lepro_bluetooth import protocol
 
-from lepro_wled import protocol, wled
+from lepro_wled import wled
 from lepro_wled.server import Server, trusted_host
 
 RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)

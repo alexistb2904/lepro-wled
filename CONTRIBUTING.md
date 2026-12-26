@@ -26,7 +26,7 @@ node --test tests/*.test.mjs
 
 The tests use a simulated strip and need no Bluetooth. `lepro-wled serve --demo` starts the page with the same one.
 
-- Never send an opcode or a data point outside the lists at the top of `protocol.py`. Some of them unpair the strip, replace its firmware or change its Wi-Fi.
+- Never send an opcode or a data point outside the lists at the top of `protocol.py` in [lepro-bluetooth](https://github.com/alexistb2904/lepro-bluetooth), where the protocol lives. Some of them unpair the strip, replace its firmware or change its Wi-Fi.
 - Try a new effect on a real strip before you add it, and say on which model.
 - Write your own code. Don't paste any from another project.
 

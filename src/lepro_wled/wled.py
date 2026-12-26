@@ -5,9 +5,11 @@ import re
 import time
 from collections.abc import Sequence
 
-from . import __version__, models, protocol
+from lepro_bluetooth import models, protocol
+from lepro_bluetooth.protocol import BLACK, EFFECTS, Color, Look
+
+from . import __version__
 from .light import FASTEST, Light
-from .protocol import BLACK, EFFECTS, Color, Look
 
 VERSION = "0.15.3"
 DDP, REALTIME, RAW = 4048, 21324, 19446

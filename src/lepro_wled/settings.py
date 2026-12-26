@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import correct
+from lepro_bluetooth import correct
 
 
 def folder() -> Path:

@@ -4,11 +4,11 @@ import time
 
 import pytest
 from conftest import until
+from lepro_bluetooth import correct, protocol
+from lepro_bluetooth.client import Unreachable
+from lepro_bluetooth.fake import ADDRESS
 
-from lepro_wled import correct, protocol
 from lepro_wled import light as core
-from lepro_wled.client import Unreachable
-from lepro_wled.fake import ADDRESS
 from lepro_wled.settings import Settings
 
 RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
@@ -242,7 +242,7 @@ async def test_a_restart_does_not_correct_twice(fake, tmp_path):
     settings["profile"] = "mine"
     for look in (half, [(255, 255, 255)] * 25):
         for again in (False, True):
-            light = core.Light(Settings(path) if again else settings, fake.scan, lambda address, **more: core.Strip(address, fake.client, fake.find, **more))
+            light = core.Light(Settings(path) if again else settings, fake.scan, lambda address, **more: core.Strip(address, fake.dial, fake.find, **more))
             await light.start()
             await light.use(ADDRESS)
             await until(lambda light=light: light.status == "connected")

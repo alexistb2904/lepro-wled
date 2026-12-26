@@ -1,9 +1,9 @@
 import asyncio
 
 import pytest
+from lepro_bluetooth.client import Strip
+from lepro_bluetooth.fake import ADDRESS, FakeStrip
 
-from lepro_wled.client import Strip
-from lepro_wled.fake import ADDRESS, FakeStrip
 from lepro_wled.light import Light
 from lepro_wled.settings import Settings
 
@@ -15,7 +15,7 @@ def fake():
 
 @pytest.fixture
 async def light(fake):
-    light = Light(Settings(None), fake.scan, lambda address, **more: Strip(address, fake.client, fake.find, **more))
+    light = Light(Settings(None), fake.scan, lambda address, **more: Strip(address, fake.dial, fake.find, **more))
     await light.start()
     await light.use(ADDRESS)
     await until(lambda: light.status == "connected")

@@ -14,11 +14,12 @@ from urllib.parse import urlsplit
 
 import ifaddr
 from aiohttp import WSMsgType, web
+from lepro_bluetooth import correct, models, protocol
+from lepro_bluetooth.client import Found, Unreachable, read_state
 from zeroconf import IPVersion, ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
-from . import __version__, correct, models, protocol, wled
-from .client import Found, Unreachable, read_state
+from . import __version__, wled
 from .light import FASTEST, Light
 from .screen import Follow
 from .wled import Wled, hexed, parse_color

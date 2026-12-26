@@ -12,9 +12,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import __version__, correct, protocol, wled
-from .client import SILENT, Strip, Unreachable, scan
-from .fake import ADDRESS, FakeStrip
+from lepro_bluetooth import correct, protocol
+from lepro_bluetooth.client import SILENT, Strip, Unreachable, scan
+from lepro_bluetooth.fake import ADDRESS, FakeStrip
+
+from . import __version__, wled
 from .light import Light
 from .server import PORTS, Server
 from .settings import Settings, folder
@@ -74,7 +76,7 @@ async def serve(args: argparse.Namespace) -> None:
     if args.demo:
         fake = FakeStrip(delay=0.015)
         settings["strip"] = ADDRESS
-        light = Light(settings, fake.scan, lambda address, **more: Strip(address, fake.client, fake.find, **more))
+        light = Light(settings, fake.scan, lambda address, **more: Strip(address, fake.dial, fake.find, **more))
     else:
         light = Light(settings)
     if args.address:
