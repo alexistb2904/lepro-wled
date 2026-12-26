@@ -208,3 +208,21 @@ Not tested yet:
 - [CONTRIBUTING.md](CONTRIBUTING.md): report a model or change the code.
 
 MIT license. Lepro is a trademark of its owner, and WLED is a separate project.
+
+---
+
+<p align="center">
+  <a href="https://github.com/alexistb2904/DashHub"><img src="docs/dashhub.webp" alt="DashHub on a Nest Hub, a phone and a tablet, on a desk with red light behind the monitor" width="100%"></a>
+</p>
+
+<p align="center">
+  <strong>lepro-wled was first made for <a href="https://github.com/alexistb2904/DashHub">DashHub</a>.</strong><br>
+  DashHub is a free, open source app that turns an old phone, a tablet or a Google Nest Hub into a touch dashboard for your PC.<br>
+  It controls Lepro strips too, next to your other lights, your music, Discord and OBS.
+</p>
+
+<p align="center">
+  <a href="https://github.com/alexistb2904/DashHub"><strong>See DashHub on GitHub</strong></a> ·
+  <a href="https://dashhub.alexistb.com/demo/editor.html">Try the editor in your browser</a> ·
+  <a href="https://dashhub.alexistb.com">Website</a>
+</p>
