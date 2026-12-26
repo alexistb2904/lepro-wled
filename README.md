@@ -2,6 +2,9 @@
 
 An app to control Lepro LED strip lights over Bluetooth from a Windows or Linux computer, without the Lepro app and without an account. It also shows the strip as a [WLED](https://kno.wled.ge) device, so Hyperion, Home Assistant and other programs that know WLED can drive it.
 
+> [!TIP]
+> **Looking for a direct Home Assistant integration?** Use [lepro-ha](https://github.com/alexistb2904/lepro-ha): it controls the strip over Bluetooth from Home Assistant, without this app or WLED.
+
 ![The control page for a Lepro LED strip, with the strip drawn at the top](docs/page.png)
 
 > [!IMPORTANT]
