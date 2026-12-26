@@ -87,6 +87,20 @@ async def test_a_program_that_dies_gives_the_strip_back(light, fake, monkeypatch
     await until(lambda: fake.colors == [BLUE] * 25)
 
 
+async def test_a_stream_that_starts_while_the_look_comes_back(light, fake):
+    look = fake.points["d50"]
+    for wait in (0, 0.001, 0.002, 0.005):
+        fake.delay = 0.02
+        light.receive("127.0.0.1", pixels(GREEN), 5)
+        await until(lambda: fake.colors == [GREEN] * 25)
+        light.release("stream")
+        await asyncio.sleep(wait)
+        light.receive("127.0.0.1", pixels(BLUE), 5)
+        await until(lambda: fake.colors == [BLUE] * 25)
+        light.release("stream")
+        await until(lambda: fake.points["d50"] == look)
+
+
 async def test_the_last_one_started_drives(light, fake):
     light.receive("127.0.0.1", pixels(GREEN), 5)
     light.begin("screen", "Screen 1")

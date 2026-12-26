@@ -127,7 +127,8 @@ def test_wayland_is_explained(monkeypatch):
 
 
 @pytest.fixture
-async def follow(light):
+async def follow(light, monkeypatch):
+    monkeypatch.setattr(screen, "obstacle", lambda: "")
     halves = plain(RED)
     halves.paste(BLUE, (32, 0, 64, 36))
     look = SimpleNamespace(picture=halves, fails=False, asked=0)

@@ -193,13 +193,24 @@ class Light:
         if self.status == "connected":
             self._lost.set()
 
+    def _note(self, values: dict) -> Callable[[], None]:
+        # Noted before the strip answers: a stream can start or stop meanwhile, and what it sends next has to win.
+        before = {key: self.sent.get(key) for key in values}
+        self.sent.update(values)
+
+        def undo() -> None:
+            self.sent.update({key: before[key] for key, value in values.items() if self.sent.get(key) == value})
+
+        return undo
+
     async def _write(self, values: dict) -> None:
+        strip, undo = self._ready(), self._note(values)
         try:
-            await self._ready().write(values)
+            await strip.write(values)
         except Unreachable:
+            undo()
             self._broken()
             raise
-        self.sent.update(values)
 
     def _whole(self, points: dict) -> dict:
         mode = points.get("d2", protocol.SCENE)
@@ -224,10 +235,14 @@ class Light:
                     self.lit = on
                 self._fresh.set()
             elif on:
-                values = self._whole(target) if self.stale or self.rest.get("d1") != 1 else patch
-                if values:
-                    await self._write(self._tune(values, target))
-                self.stale = False
+                stale, self.stale = self.stale, False
+                values = self._whole(target) if stale or self.rest.get("d1") != 1 else patch
+                try:
+                    if values:
+                        await self._write(self._tune(values, target))
+                except Unreachable:
+                    self.stale = self.stale or stale
+                    raise
             else:
                 if self.sent.get("d1") != 0:
                     await self._write({"d1": 0})
@@ -408,19 +423,20 @@ class Light:
             values = {key: value for key, value in self._wanted().items() if self.sent.get(key) != value}
             if not values:
                 continue
-            began = time.monotonic()
+            began, undo = time.monotonic(), self._note(values)
             try:
                 taken = await self._ready().stream(values)
             except Unreachable:
+                undo()
                 self._broken()
                 await asyncio.sleep(1)
                 self._fresh.set()
                 continue
             if not taken:
+                undo()
                 await asyncio.sleep(0.01)
                 self._fresh.set()
                 continue
-            self.sent.update(values)
             self.times.append(began)
             gap = LOUD_GAP if "d62" in values else 1 / max(1, min(FASTEST, self.settings["rate"]))
             # Counted from the time planned, because a sleep often ends a little early.

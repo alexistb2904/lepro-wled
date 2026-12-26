@@ -1,8 +1,8 @@
-# lepro-wled
+# lepro-wled: control Lepro LED strip lights from your PC
 
-Control a Lepro Bluetooth LED strip from your computer, without the Lepro app and without an account. It also shows the strip as a [WLED](https://kno.wled.ge) device, so Hyperion, Home Assistant and other programs that know WLED can drive it.
+An app to control Lepro LED strip lights over Bluetooth from a Windows or Linux computer, without the Lepro app and without an account. It also shows the strip as a [WLED](https://kno.wled.ge) device, so Hyperion, Home Assistant and other programs that know WLED can drive it.
 
-![The control page, with the strip drawn at the top](docs/page.png)
+![The control page for a Lepro LED strip, with the strip drawn at the top](docs/page.png)
 
 > [!IMPORTANT]
 > **This was tested on one strip only: a Lepro S1-5.** Other models should work in theory because they use the same protocol, but nobody has checked. Nothing guarantees that it keeps working: Lepro can change the firmware of its strips at any time.
