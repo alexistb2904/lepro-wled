@@ -13,7 +13,8 @@ requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.10",
     "ifaddr>=0.2",
-    "lepro-bluetooth>=0.1,<0.2",
+    # shortcut: pinned to a commit, replace with "lepro-bluetooth>=0.1,<0.2" once it is on PyPI.
+    "lepro-bluetooth @ https://github.com/alexistb2904/lepro-ha/archive/303c63fd80c8e7545f210ae24c15cbaf5badeeac.zip#subdirectory=library",
     "mss>=10.2",
     "pillow>=10",
     "zeroconf>=0.132",
@@ -24,6 +25,9 @@ dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "wled>=0.21"]
 
 [project.scripts]
 lepro-wled = "lepro_wled.cli:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lepro_wled"]
