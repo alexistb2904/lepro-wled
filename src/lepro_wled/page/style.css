@@ -144,24 +144,48 @@ input[type=range]:disabled { opacity: .45; cursor: not-allowed; }
 .bare svg { width: 16px; }
 
 /* Screen */
-.around { display: grid; place-items: center; padding: 40px; border-radius: var(--round); background: var(--wall); color: #fff; }
-.monitor { position: relative; width: 100%; max-width: 460px; aspect-ratio: 16 / 9; --led: 10px; --gap: 9px; }
+.around { position: relative; container-type: inline-size; border-radius: var(--round); background: var(--wall); color: #fff; }
+/* As high as the whole drawing before any zoom, with a quarter of the screen's width around it for the strip. */
+.room { display: grid; place-content: safe center; height: calc(min(460px, (100cqw - 48px) / 1.5) * 1.0625 + 48px); overflow: auto; overscroll-behavior: contain; cursor: grab; }
+.room:active { cursor: grabbing; }
+.zoom { position: absolute; top: 6px; right: 14px; display: flex; border-radius: var(--round); background: #262b37e6; }
+.zoom button { min-width: 36px; height: 36px; padding: 0 8px; border: 0; border-radius: var(--round); background: none; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.zoom button:hover:enabled { background: #3a4150; }
+.zoom button:disabled { opacity: .45; }
+.zoom button:focus-visible, .monitor button:focus-visible { outline-color: #86b0ff; }
+.monitor { --wide: calc(min(460px, (100cqw - 48px) / 1.5) * var(--zoom, 1)); position: relative; width: var(--wide); margin: calc(var(--wide) / 4); aspect-ratio: 16 / 9; --led: 10px; --gap: calc(7px * var(--zoom, 1)); --away: 0; --across: 100%; --down: calc(100% * 16 / 9); }
 .monitor canvas { display: block; width: 100%; height: 100%; border-radius: 4px; background: #262a34; }
 .monitor p { position: absolute; inset: auto 8% 14%; font-size: 1rem; font-weight: 600; text-align: center; text-shadow: 0 1px 6px #000; }
 .dot { position: absolute; width: var(--led); height: var(--led); margin: calc(var(--led) / -2); border-radius: 50%; background: var(--lit); box-shadow: 0 1px 9px var(--lit); }
+.dot { pointer-events: none; }
 .at-left, .at-right { top: var(--along); }
 .at-top, .at-bottom { left: var(--along); }
-.at-left { left: calc(-1 * var(--gap) - var(--led) / 2); }
-.at-right { left: calc(100% + var(--gap) + var(--led) / 2); }
-.at-top { top: calc(-1 * var(--gap) - var(--led) / 2); }
-.at-bottom { top: calc(100% + var(--gap) + var(--led) / 2); }
+.at-left { left: calc(-1 * var(--gap) - var(--led) / 2 - var(--away) * var(--across)); }
+.at-right { left: calc(100% + var(--gap) + var(--led) / 2 + var(--away) * var(--across)); }
+.at-top { top: calc(-1 * var(--gap) - var(--led) / 2 - var(--away) * var(--down)); }
+.at-bottom { top: calc(100% + var(--gap) + var(--led) / 2 + var(--away) * var(--down)); }
 .dot.at-all { top: 50%; left: 50%; width: 22px; height: 22px; margin: -11px; outline: 2px solid var(--wall); }
 .grip { position: absolute; width: 22px; height: 22px; margin: -11px; padding: 0; border: 3px solid #fff; border-radius: 50%; background: var(--lit); touch-action: none; cursor: ns-resize; }
 .grip::after { content: ""; position: absolute; inset: -14px; }
 .grip.at-top, .grip.at-bottom { cursor: ew-resize; }
-.around:fullscreen { padding: 0; border-radius: 0; }
-.around:fullscreen .monitor { --led: 16px; --gap: -28px; max-width: none; height: 100%; aspect-ratio: auto; }
-.around:fullscreen .grip { display: none; }
+.bar { --along: var(--from); position: absolute; padding: 0; border: 1.5px solid transparent; border-radius: 11px; background: none; touch-action: none; }
+.bar:hover, .bar.on { border-color: #ffffff80; background: #ffffff1f; }
+.bar:is(.at-left, .at-right) { width: 22px; height: var(--long); margin-left: -11px; cursor: ew-resize; }
+.bar:is(.at-top, .at-bottom) { width: var(--long); height: 22px; margin-top: -11px; cursor: ns-resize; }
+.bar.at-all { top: 50%; left: 50%; width: 30px; height: 30px; margin: -15px; border-radius: 50%; }
+.zone { position: absolute; padding: 0; border: 1.5px dashed color-mix(in srgb, var(--lit) 55%, transparent); border-radius: 3px; background: none; pointer-events: none; }
+.zone.on { border: 2px solid var(--lit); background: color-mix(in srgb, var(--lit) 22%, transparent); box-shadow: 0 0 0 1px #ffffffb0; cursor: move; pointer-events: auto; touch-action: none; }
+.corner { position: absolute; width: 13px; height: 13px; margin: -6.5px; padding: 0; border: 2px solid var(--lit); border-radius: 3px; background: #fff; cursor: nesw-resize; touch-action: none; }
+.corner.down { cursor: nwse-resize; }
+.corner::after { content: ""; position: absolute; inset: -7px; }
+.picked { display: grid; gap: 10px; padding: 12px 14px; border-radius: var(--round); background: var(--field); }
+.picked[inert] { opacity: .5; }
+.picked .btn { background: var(--card); }
+.picked .head { align-items: center; }
+.around:fullscreen { border-radius: 0; }
+.around:fullscreen .room { place-content: stretch; height: 100%; overflow: hidden; }
+.around:fullscreen .monitor { --led: 16px; --gap: -28px; --across: 0%; --down: 0%; width: 100%; height: 100%; margin: 0; aspect-ratio: auto; }
+.around:fullscreen :is(button, .zone, .zoom) { display: none; }
 .around:fullscreen p { font-size: 2rem; }
 .brushes button { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 2px solid transparent; border-radius: var(--round); background: var(--field); font-size: .9375rem; }
 .brushes button[aria-checked=true] { border-color: var(--ink); background: var(--card); }
@@ -236,7 +260,7 @@ details .hint { margin-bottom: 12px; }
 	main { padding: 14px 12px 20px; }
 	section { gap: 12px; }
 	.column, .whole { padding: 16px; }
-	.around { padding: 34px 30px; }
+	.zoom { position: static; justify-content: end; }
 	.margins { grid-template-columns: 1fr 1fr; }
 	footer { padding-bottom: 96px; }
 	#alert { position: sticky; top: 8px; z-index: 6; }

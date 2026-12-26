@@ -109,7 +109,7 @@ The `options` of the screen mode:
 | `monitor` | 0 for the main screen, or the `id` of a monitor |
 | `bars` | true to ignore the black bars of films |
 | `margins` | `left`, `top`, `right`, `bottom`, in pixels |
-| `parts` | the sections of the strip: `side` (`left`, `top`, `right`, `bottom`, `all`, `none`), `first`, `last`, `flip`, and `from` and `to` between 0 and 1 for the covered part of the side |
+| `parts` | the sections of the strip: `side` (`left`, `top`, `right`, `bottom`, `all`, `none`), `first`, `last`, `flip`, `from` and `to` between 0 and 1 for the covered part of the side (from -0.5 to 1.5 when the strip is longer than it). With `zone`, the left, top, right and bottom of a part of the screen from 0 to 1, the LEDs share that part instead of reading the edge. `far`, from 0 to 1, blends their colors |
 
 ### Color profiles
 

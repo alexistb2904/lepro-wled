@@ -81,9 +81,17 @@ def _part(part: dict) -> dict:
     side, first, last, begin, end = part.get("side"), part.get("first"), part.get("last"), part.get("from", 0), part.get("to", 1)
     if side not in (*SIDES, "none") or not all(_number(n, 1, 1000) and isinstance(n, int) for n in (first, last)) or first > last:
         raise ValueError(f"a section has a side ({', '.join(SIDES)}), and a first and a last LED")
-    if not _number(begin, 0, 1) or not _number(end, 0, 1) or begin > end:
-        raise ValueError("a section goes from 0 to 1 along its side")
-    return {"side": side, "first": first, "last": last, "flip": part.get("flip") is True, "from": begin, "to": end, "hand": part.get("hand") is True}
+    if not _number(begin, -0.5, 1.5) or not _number(end, -0.5, 1.5) or begin > end:
+        raise ValueError("a section goes from 0 to 1 along its side, and from -0.5 to 1.5 when it is longer than the screen")
+    out = {"side": side, "first": first, "last": last, "flip": part.get("flip") is True, "from": begin, "to": end, "hand": part.get("hand") is True}
+    zone, far = part.get("zone"), part.get("far", 0)
+    if not _number(far, 0, 1):
+        raise ValueError("far is a number from 0 to 1")
+    if zone is None:
+        return out
+    if not isinstance(zone, list) or len(zone) != 4 or not all(_number(n, -0.5, 1.5) for n in zone) or zone[2] - zone[0] < 0.01 or zone[3] - zone[1] < 0.01:
+        raise ValueError("zone has the left, top, right and bottom of a part of the screen, from 0 to 1")
+    return {**out, "far": far, "zone": zone, "own": part.get("own") is True}
 
 
 def around(count: int) -> list[dict]:
@@ -99,37 +107,57 @@ def around(count: int) -> list[dict]:
 
 
 def spots(parts: list[dict], count: int) -> list:
-    """For each LED its place on the screen, from 0 to 1. None leaves it dark, a side alone means the whole of it."""
+    """For each LED its place on the screen, from 0 to 1: a point, or an area. None leaves it dark, a side alone means the whole of it."""
     out: list = [None] * count
     for p in parts:
         n = p["last"] - p["first"] + 1
         for i in range(n if p["side"] != "none" else 0):
             if p["first"] - 1 + i >= count:
                 break
-            along = p["from"] + (n - i - 0.5 if p["flip"] else i + 0.5) / n * (p["to"] - p["from"])
+            if "zone" in p:
+                whole = count == 1 or p["side"] == "all"
+                out[p["first"] - 1 + i] = onto(p["zone"]) if whole else share(p, n - i - 1 if p["flip"] else i, n)
+                continue
+            along = max(0, min(1, p["from"] + (n - i - 0.5 if p["flip"] else i + 0.5) / n * (p["to"] - p["from"])))
             places = {"left": (0, along), "right": (1, along), "top": (along, 0), "bottom": (along, 1)}
             out[p["first"] - 1 + i] = p["side"] if count == 1 or p["side"] == "all" else places[p["side"]]
     return out
 
 
+def share(part: dict, i: int, n: int) -> tuple:
+    """What one LED of a section takes of its zone. The farther it is, the more it takes of its neighbors too."""
+    left, top, right, bottom = part["zone"]
+    begin, end = max(0, i / n - part["far"] / 2), min(1, (i + 1) / n + part["far"] / 2)
+    if part["side"] in ("left", "right"):
+        return onto((left, top + begin * (bottom - top), right, top + end * (bottom - top)))
+    return onto((left + begin * (right - left), top, left + end * (right - left), bottom))
+
+
+def onto(area) -> tuple:
+    """An area kept on the screen. What is past an edge, as the end of a strip longer than the screen, takes the color of that edge."""
+
+    def side(begin: float, end: float) -> tuple:
+        return (0, 0.05) if end <= 0 else (0.95, 1) if begin >= 1 else (max(0, begin), min(1, end))
+
+    (left, right), (top, bottom) = side(area[0], area[2]), side(area[1], area[3])
+    return left, top, right, bottom
+
+
 def read(picture: Image.Image, places: list, vivid: float = 1.25) -> list[Color]:
     """The color of each place. The blur makes neighbors melt together, corners included."""
     soft = picture.filter(ImageFilter.GaussianBlur(SOFT)).load()
-    whole: dict[str, Color] = {}
+    whole: dict[str | tuple, Color] = {}
 
-    def mean(side: str) -> Color:
+    def mean(side: str | tuple) -> Color:
         if side not in whole:
-            box = {
-                "left": (0, 0, WIDE * DEPTH, HIGH),
-                "right": (WIDE * (1 - DEPTH), 0, WIDE, HIGH),
-                "top": (0, 0, WIDE, HIGH * DEPTH),
-                "bottom": (0, HIGH * (1 - DEPTH), WIDE, HIGH),
-            }.get(side, (0, 0, WIDE, HIGH))
+            sides = {"left": (0, 0, DEPTH, 1), "right": (1 - DEPTH, 0, 1, 1), "top": (0, 0, 1, DEPTH), "bottom": (0, 1 - DEPTH, 1, 1)}
+            left, top, right, bottom = sides.get(side, (0, 0, 1, 1)) if isinstance(side, str) else side
+            box = (left * WIDE, top * HIGH, right * WIDE, bottom * HIGH)
             whole[side] = picture.resize((1, 1), Image.BOX, box=box).getpixel((0, 0))
         return whole[side]
 
     def at(place) -> Color:
-        return mean(place) if isinstance(place, str) else soft[round(place[0] * (WIDE - 1)), round(place[1] * (HIGH - 1))]
+        return mean(place) if isinstance(place, str) or len(place) == 4 else soft[round(place[0] * (WIDE - 1)), round(place[1] * (HIGH - 1))]
 
     return [BLACK if place is None else bright(at(place), vivid) for place in places]
 

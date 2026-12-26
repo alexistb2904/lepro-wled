@@ -1,8 +1,17 @@
-import { arrange, same, zonesOf } from "./around.js";
+import { ASPECT, arrange, dragZone, edgeZone, past, REACH, same, settle, slideAlong, stretch, zoneOf, zonesOf } from "./around.js";
 import { $, $$, act, arrows, call, choose, complain, drained, icon, make, push, slide, Tape } from "./kit.js";
 
 const LIVE = 100;
-const LEAST = 0.03;
+const ZOOM = 8;
+// How close to an end of the screen, in pixels, what is dragged sticks to it.
+const STICK = 5;
+// The two edges of a zone that each corner moves.
+const CORNERS = [
+	[0, 1],
+	[2, 1],
+	[0, 3],
+	[2, 3],
+];
 // The strip takes its own look back 15 seconds after the last word from here, in case the page is closed.
 const KEEP = 5000;
 const SEND = 90;
@@ -38,13 +47,18 @@ let soon = 0;
 let shownAt = 0;
 let confirmed = false;
 let dots = [];
+let chosen = 0;
+let held = null;
+let zoom = 1;
 
 const option = (patch) => push("/api/screen", { options: patch });
 const tape = new Tape($("#layout"), {
 	title: (i) => nameOf(zonesOf(parts, leds)[i]),
 	paint(from, to) {
 		const zones = zonesOf(parts, leds).map((z, i) => (i >= from && i <= to ? (brush === "none" ? "" : brush) : z));
-		keep(arrange(zones, parts));
+		const next = arrange(zones, parts);
+		chosen = next.find((p) => p.first <= to + 1 && p.last > to)?.first ?? chosen;
+		keep(next);
 		if (preview) soon ||= setTimeout(show, SEND);
 		else if (!declined && !now?.testing) turn(true);
 	},
@@ -97,7 +111,12 @@ function drawLayout() {
 	});
 	tape.name();
 	const monitor = $("#monitor");
+	const focused = monitor.contains(document.activeElement) && document.activeElement.dataset.key;
 	$$("i, button", monitor).forEach((one) => one.remove());
+	const shown = parts.filter((p) => p.side !== "none");
+	if (!shown.some((p) => p.first === chosen)) chosen = shown[0]?.first ?? 0;
+	// The chosen one comes last, above the others.
+	for (const part of [...shown].sort((a, b) => (a.first === chosen) - (b.first === chosen))) monitor.append(...handles(part));
 	dots = [];
 	parts.forEach((part) => {
 		if (part.side === "none") return;
@@ -107,12 +126,14 @@ function drawLayout() {
 			const along = part.side === "all" ? 0.5 : from + ((part.flip ? count - i - 0.5 : i + 0.5) / count) * (to - from);
 			const dot = make("i", { className: `dot at-${part.side}` });
 			dot.style.setProperty("--along", `${along * 100}%`);
+			dot.style.setProperty("--away", part.side === "all" ? 0 : (part.far ?? 0) * REACH);
 			dot.style.setProperty("--lit", colorOf(part.side));
 			dots.push([dot, part.first - 1 + i, colorOf(part.side)]);
 			monitor.append(dot);
 		}
-		if (count > 1) monitor.append(grip(part, "from"), grip(part, "to"));
 	});
+	if (focused) $(`[data-key="${focused}"]`, monitor)?.focus({ preventScroll: true });
+	drawPicked();
 	$("#runs").replaceChildren(
 		...parts
 			.filter((p) => p.side !== "none" && p.side !== "all" && p.last > p.first)
@@ -125,38 +146,154 @@ function drawLayout() {
 }
 
 function change(part, patch) {
-	keep(parts.map((p) => (same(p, part) ? { ...p, ...patch, hand: true } : p)));
+	keep(parts.map((p) => (same(p, part) ? settle({ ...p, ...patch, hand: true }) : p)));
 }
 
-function grip(part, end) {
-	const upright = part.side === "left" || part.side === "right";
-	const button = make("button", { type: "button", className: `grip at-${part.side}`, role: "slider", "aria-label": `${nameOf(part.side)}, where the LEDs ${end === "from" ? "start" : "stop"}`, "aria-valuemin": 0, "aria-valuemax": 100, "aria-orientation": upright ? "vertical" : "horizontal", title: "Drag this to where the LEDs stop" });
-	const place = (at) => {
-		button.style.setProperty("--along", `${at * 100}%`);
-		button.setAttribute("aria-valuenow", Math.round(at * 100));
+// Drawing the sections again replaces what is being dragged, so the frame around the drawing follows the pointer.
+function handle(part, props, how) {
+	const button = make("button", { type: "button", ...props });
+	const pick = () => {
+		if (chosen === part.first) return;
+		chosen = part.first;
+		drawLayout();
 	};
-	const bound = (at) => Math.round((end === "from" ? Math.min(part.to - LEAST, Math.max(0, at)) : Math.max(part.from + LEAST, Math.min(1, at))) * 100) / 100;
-	button.style.setProperty("--lit", colorOf(part.side));
-	place(part[end] ?? (end === "from" ? 0 : 1));
-	let at = null;
-	button.addEventListener("pointerdown", (e) => button.setPointerCapture(e.pointerId));
-	button.addEventListener("pointermove", (e) => {
-		if (!button.hasPointerCapture(e.pointerId)) return;
+	button.addEventListener("pointerdown", (e) => {
+		if (e.button) return;
+		e.preventDefault();
+		e.stopPropagation();
 		const box = $("#monitor").getBoundingClientRect();
-		at = bound(upright ? (e.clientY - box.top) / box.height : (e.clientX - box.left) / box.width);
-		place(at);
+		held = { x: e.clientX, y: e.clientY, move: (dx, dy) => how(dx / box.width, dy / box.height, box) };
+		$("#room").setPointerCapture(e.pointerId);
+		pick();
 	});
-	// Drawing the sections again replaces this very handle, so it waits for the end of the drag.
-	button.addEventListener("lostpointercapture", () => at !== null && change(part, { [end]: at }));
+	button.addEventListener("click", pick);
 	button.addEventListener("keydown", (e) => {
-		const step = { ArrowUp: -0.01, ArrowLeft: -0.01, ArrowDown: 0.01, ArrowRight: 0.01 }[e.key];
+		const step = { ArrowUp: [0, -0.005], ArrowDown: [0, 0.005], ArrowLeft: [-0.005, 0], ArrowRight: [0.005, 0] }[e.key];
 		if (!step) return;
 		e.preventDefault();
-		const index = $$(".grip", $("#monitor")).indexOf(button);
-		change(part, { [end]: bound(part[end] + step) });
-		$$(".grip", $("#monitor"))[index]?.focus();
+		how(...step.map((v) => v * (e.shiftKey ? 5 : 1)));
 	});
 	return button;
+}
+
+// Close to an end of the screen, what is dragged sticks to it. The keyboard goes by exact steps.
+const stick = (v, size) => (size && [0, 1].find((end) => Math.abs(v - end) * size < STICK)) ?? v;
+
+function handles(part) {
+	const name = nameOf(part.side);
+	const upright = part.side === "left" || part.side === "right";
+	const { from = 0, to = 1, far = 0 } = part;
+	const [left, top, right, bottom] = zoneOf(part);
+	const put = (one, styles) => {
+		for (const [key, value] of Object.entries({ "--lit": colorOf(part.side), ...styles })) one.style.setProperty(key, value);
+		return one;
+	};
+	const zone = (dx, dy, edges) => change(part, { own: true, zone: dragZone([left, top, right, bottom], dx, dy, edges) });
+	const area = { left: `${left * 100}%`, top: `${top * 100}%`, width: `${(right - left) * 100}%`, height: `${(bottom - top) * 100}%` };
+	const on = part.first === chosen;
+	const out = on
+		? [
+				put(handle(part, { className: "zone on", "data-key": "zone", "aria-label": "Part of the screen these LEDs follow", title: "Part of the screen these LEDs follow" }, (dx, dy) => zone(dx, dy)), area),
+				...CORNERS.map(([x, y]) =>
+					put(handle(part, { className: `corner${(x === 0) === (y === 1) ? " down" : ""}`, "data-key": `corner${x}${y}`, "aria-label": "Resize this part", title: "Resize this part" }, (dx, dy) => zone(dx, dy, [x, y])), { left: `${(x ? right : left) * 100}%`, top: `${(y === 1 ? top : bottom) * 100}%` }),
+				),
+			]
+		: [put(make("i", { className: "zone" }), area)];
+	if (part.side === "all") return [...out, handle(part, { className: "bar at-all", "aria-label": name, "data-key": `bar${part.first}` }, () => {})];
+	const place = { "--away": far * REACH, "--from": `${from * 100}%`, "--long": `${(to - from) * 100}%` };
+	out.push(
+		put(
+			handle(part, { className: `bar at-${part.side}${on ? " on" : ""}`, "aria-label": `Move ${name}`, title: name, "data-key": `bar${part.first}` }, (dx, dy, box) => {
+				const [by, size] = upright ? [dy, box?.height] : [dx, box?.width];
+				const away = { left: -dx, right: dx, top: -dy / ASPECT, bottom: dy / ASPECT }[part.side];
+				const stuck = [from, to].map((end) => stick(end + by, size) - end).find((v) => Math.abs(v - by) > 1e-9);
+				// Pulling a strip away does not make it slip along its side.
+				const along = size && Math.abs(by) * size < STICK * 2 ? 0 : (stuck ?? by);
+				change(part, { ...slideAlong(part, along), far: Math.round(Math.min(1, Math.max(0, far + away / REACH)) * 1000) / 1000 });
+			}),
+			place,
+		),
+	);
+	if (!on || part.first === part.last) return out;
+	for (const end of ["from", "to"]) {
+		const at = part[end] ?? (end === "from" ? 0 : 1);
+		const props = { className: `grip at-${part.side}`, role: "slider", "data-key": end, "aria-label": `${name}, where the LEDs ${end === "from" ? "start" : "stop"}`, "aria-valuemin": Math.round(-past(part.side) * 100), "aria-valuemax": Math.round((1 + past(part.side)) * 100), "aria-valuenow": Math.round(at * 100), "aria-orientation": upright ? "vertical" : "horizontal", title: "Drag this to where the LEDs stop" };
+		out.push(put(handle(part, props, (dx, dy, box) => change(part, stretch(part, end, stick(at + (upright ? dy : dx), upright ? box?.height : box?.width)))), { ...place, "--along": `${at * 100}%` }));
+	}
+	return out;
+}
+
+function drawPicked() {
+	const part = parts.find((p) => p.first === chosen && p.side !== "none");
+	const panel = $("#picked");
+	panel.inert = !part;
+	const { side = "top", from = 0, to = 1, far = 0 } = part ?? {};
+	$("#picked-name").textContent = part ? `${nameOf(side)} ${part.first} to ${part.last}` : "No side painted yet";
+	$("#far").show(far * 100);
+	const zone = zoneOf(part ?? { side });
+	const values = { from, to, left: zone[0], top: zone[1], right: zone[2], bottom: zone[3] };
+	for (const input of $$("[data-exact]", panel)) {
+		if (document.activeElement !== input) input.value = Math.round(values[input.dataset.exact] * 1000) / 10;
+		input.disabled = side === "all" && ["from", "to"].includes(input.dataset.exact);
+	}
+	$("#far").disabled = side === "all";
+	$("#auto").disabled = !part?.own;
+}
+
+function zoomTo(next, x, y) {
+	const [room, monitor] = [$("#room"), $("#monitor")];
+	const [frame, box] = [room.getBoundingClientRect(), monitor.getBoundingClientRect()];
+	const at = { x: x ?? frame.left + frame.width / 2, y: y ?? frame.top + frame.height / 2 };
+	const [u, v] = [(at.x - box.left) / box.width, (at.y - box.top) / box.height];
+	zoom = Math.min(ZOOM, Math.max(1, next));
+	room.style.setProperty("--zoom", zoom);
+	const now = monitor.getBoundingClientRect();
+	room.scrollBy(now.left + u * now.width - at.x, now.top + v * now.height - at.y);
+	$("#zoom-all").textContent = `${Math.round(zoom * 100)} %`;
+	$("#zoom-all").setAttribute("aria-label", `Show everything, ${Math.round(zoom * 100)} %`);
+	$("#zoom-out").disabled = zoom <= 1;
+	$("#zoom-in").disabled = zoom >= ZOOM;
+}
+
+function startDrawing() {
+	const room = $("#room");
+	room.addEventListener("pointerdown", (e) => {
+		// A finger already scrolls the drawing.
+		if (e.button || e.pointerType !== "mouse") return;
+		held = { x: e.clientX, y: e.clientY, pan: [room.scrollLeft, room.scrollTop] };
+		room.setPointerCapture(e.pointerId);
+	});
+	room.addEventListener("pointermove", (e) => {
+		if (!held) return;
+		const [dx, dy] = [e.clientX - held.x, e.clientY - held.y];
+		if (held.pan) room.scrollTo(held.pan[0] - dx, held.pan[1] - dy);
+		else if (dx || dy || held.moved) {
+			held.moved = true;
+			held.move(dx, dy);
+		}
+	});
+	room.addEventListener("lostpointercapture", () => {
+		held = null;
+	});
+	room.addEventListener("wheel", (e) => {
+		if (!e.ctrlKey || document.fullscreenElement) return;
+		e.preventDefault();
+		zoomTo(zoom * Math.exp(-e.deltaY / 400), e.clientX, e.clientY);
+	});
+	$("#zoom-in").addEventListener("click", () => zoomTo(zoom * 1.5));
+	$("#zoom-out").addEventListener("click", () => zoomTo(zoom / 1.5));
+	$("#zoom-all").addEventListener("click", () => zoomTo(1));
+	zoomTo(1);
+	const picked = () => parts.find((p) => p.first === chosen);
+	slide($("#far"), (value) => picked() && change(picked(), { far: value / 100 }), (value) => `${Math.round(value)} %`);
+	$("#auto").addEventListener("click", () => picked() && change(picked(), { own: false }));
+	for (const input of $$("[data-exact]"))
+		input.addEventListener("change", () => {
+			const [part, key, at] = [picked(), input.dataset.exact, input.valueAsNumber / 100];
+			input.blur();
+			if (part && Number.isFinite(at)) change(part, key === "from" || key === "to" ? stretch(part, key, at) : { own: true, zone: edgeZone(zoneOf(part), ["left", "top", "right", "bottom"].indexOf(key), at) });
+			else drawPicked();
+		});
 }
 
 async function look() {
@@ -256,6 +393,7 @@ export function start() {
 		choose($$("button", $("#brushes")), (b) => b.value === side);
 	};
 	pick(brush);
+	startDrawing();
 	arrows($("#brushes"), "button");
 	for (const input of $$("[data-option]")) slide(input, (value) => option({ [input.dataset.option]: value }), (value) => Math.round(value * (input.dataset.times ?? 1) * 100) / 100 + (input.dataset.unit ?? ""));
 	$("#bars").addEventListener("change", (e) => option({ bars: e.target.checked }));

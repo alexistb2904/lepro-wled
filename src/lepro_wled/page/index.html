@@ -93,7 +93,27 @@
 		<p class="note" id="slow" hidden>Other programs already use every fast way to read the screen that Windows allows, so a slower method is in use. Close a recording or streaming app, and the fast one comes back by itself.</p>
 		<p class="note" id="screen-error" hidden></p>
 		<div class="around" id="around">
-			<div class="monitor" id="monitor"><canvas id="picture" width="64" height="36" aria-hidden="true"></canvas><p id="step" role="status"></p></div>
+			<div class="room" id="room"><div class="monitor" id="monitor"><canvas id="picture" width="64" height="36" aria-hidden="true"></canvas><p id="step" role="status"></p></div></div>
+			<div class="zoom">
+				<button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+				<button type="button" id="zoom-all" title="Show everything"></button>
+				<button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+			</div>
+		</div>
+		<div class="picked" id="picked" role="group" aria-labelledby="picked-name">
+			<div class="head"><strong id="picked-name"></strong><button type="button" class="btn small" id="auto">Automatic area</button></div>
+			<label class="slider"><span>Distance from the screen</span><input type="range" id="far" min="0" max="100"><output></output></label>
+			<fieldset class="margins"><legend>Position along the side, in percent</legend>
+				<label>Starts at<input type="number" step="0.1" data-exact="from"></label>
+				<label>Stops at<input type="number" step="0.1" data-exact="to"></label>
+			</fieldset>
+			<fieldset class="margins"><legend>Part of the screen these LEDs follow, in percent</legend>
+				<label>Left<input type="number" step="0.1" data-exact="left"></label>
+				<label>Top<input type="number" step="0.1" data-exact="top"></label>
+				<label>Right<input type="number" step="0.1" data-exact="right"></label>
+				<label>Bottom<input type="number" step="0.1" data-exact="bottom"></label>
+			</fieldset>
+			<p class="hint">The farther a side is, the more of the screen it follows and the more its colors blend. Drag it away on the drawing, or drag the colored area and its corners. A strip can start below 0 or stop above 100 when it goes past the edge.</p>
 		</div>
 		<div class="acts">
 			<button type="button" class="btn main" id="follow"></button>

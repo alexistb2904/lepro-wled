@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrange, zonesOf } from "../src/lepro_wled/page/around.js";
+import { arrange, dragZone, edgeZone, settle, slideAlong, stretch, zoneOf, zonesOf } from "../src/lepro_wled/page/around.js";
 import { draw } from "../src/lepro_wled/page/effects.js";
 
 const paint = (...runs) => runs.flatMap(([side, n]) => Array(n).fill(side));
@@ -38,6 +38,22 @@ test("a section moved by hand stays as it is until its LEDs change", () => {
 	const moved = arrange(paint(["right", 9], ["top", 12])).map((s) => (s.side === "right" ? { ...s, from: 0.2, flip: false, hand: true } : s));
 	assert.deepEqual(arrange(paint(["right", 9], ["top", 11]), moved)[0], moved[0]);
 	assert.equal(arrange(paint(["right", 8], ["top", 12]), moved)[0].flip, true);
+});
+
+test("a section can go past its side, away from the screen, and follow a zone of its own", () => {
+	const left = arrange(paint(["left", 9]))[0];
+	assert.deepEqual([stretch(left, "from", -0.123), stretch(left, "to", 9), stretch(left, "from", 2)], [{ from: -0.123 }, { to: 1.444 }, { from: 0.98 }]);
+	assert.deepEqual(slideAlong({ ...left, side: "top" }, -9), { from: -0.25, to: 0.75 });
+	assert.deepEqual(settle({ ...left, far: 0 }), left);
+	assert.deepEqual(settle({ ...left, far: 1 }).zone, [0, 0, 0.62, 1]);
+	assert.deepEqual(zoneOf(settle({ ...left, from: -0.2, to: 0.5, far: 0.2 })), [0, 0, 0.22, 0.5]);
+	const own = { ...left, own: true, zone: [0.1, 0.1, 0.4, 0.4] };
+	assert.deepEqual([settle({ ...own, far: 1 }).zone, settle({ ...own, own: false }).zone], [own.zone, undefined]);
+	assert.deepEqual(dragZone([0.2, 0.2, 0.5, 0.5], 1, -1), [0.7, 0, 1, 0.3]);
+	assert.deepEqual(dragZone([0.2, 0.2, 0.5, 0.5], 1, 0.1, [0, 3]), [0.48, 0.2, 0.5, 0.6]);
+	assert.deepEqual(edgeZone([0, 0, 0.5, 0.5], 2, 0.333), [0, 0, 0.333, 0.5]);
+	const after = arrange(paint(["left", 5], ["top", 4]), arrange(paint(["left", 4], ["top", 5])).map((s) => (s.side === "left" ? { ...s, ...own, last: 4 } : s)));
+	assert.deepEqual([after[0].zone, after[0].last, after[1].zone], [own.zone, 5, undefined]);
 });
 
 test("every effect draws a color for each LED", () => {

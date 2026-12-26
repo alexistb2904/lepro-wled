@@ -38,6 +38,21 @@ def test_each_led_gets_the_color_of_its_place():
         assert None not in screen.spots(screen.around(count), count)
 
 
+def test_a_zone_of_its_own_and_a_strip_longer_than_the_screen():
+    own = {"side": "left", "first": 1, "last": 2, "zone": [0, 0, 0.5, 1]}
+
+    def at(part, count=2):
+        return screen.spots(screen.clean({"parts": [part]})["parts"], count)
+
+    assert at(own) == [(0, 0, 0.5, 0.5), (0, 0.5, 0.5, 1)] and at({**own, "far": 1}) == [(0, 0, 0.5, 1)] * 2
+    halves = screen.test_picture(1)[0]
+    assert screen.read(halves, at({**own, "zone": [0.6, 0, 1, 1]})) == [RED] * 2 and screen.read(halves, at(own))[0][1] == 255
+    assert at({**own, "last": 1}, 1) == [(0, 0, 0.5, 1)]
+    long = {"side": "left", "first": 1, "last": 4, "from": -0.5, "to": 1.5}
+    assert at(long, 4) == [(0, 0), (0, 0.25), (0, 0.75), (0, 1)]
+    assert at({**long, "zone": [0, -0.5, 0.5, 1.5]}, 4) == [(0, 0, 0.5, 0.05), (0, 0, 0.5, 0.5), (0, 0.5, 0.5, 1), (0, 0.95, 0.5, 1)]
+
+
 def test_the_test_lights_each_section_in_the_color_it_was_painted_with():
     sides, top = screen.test_picture(1)[0], screen.test_picture(7)[0]
     for order in itertools.permutations(("left", "top", "right", "none")):
@@ -97,6 +112,10 @@ def test_margins():
         {"parts": [{"side": "left", "first": 3, "last": 2}]},
         {"parts": [{"side": "left", "first": 1, "last": 2, "from": 0.9, "to": 0.1}]},
         {"parts": [{"side": "left", "first": 1, "last": 10**9}]},
+        {"parts": [{"side": "left", "first": 1, "last": 2, "to": 2}]},
+        {"parts": [{"side": "left", "first": 1, "last": 2, "far": 2}]},
+        {"parts": [{"side": "left", "first": 1, "last": 2, "zone": [0, 0, 1]}]},
+        {"parts": [{"side": "left", "first": 1, "last": 2, "zone": [0.5, 0, 0.5, 1]}]},
     ],
 )
 def test_options_are_checked(bad):

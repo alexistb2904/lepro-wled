@@ -65,9 +65,10 @@ To look around without a strip, use `lepro-wled serve --demo`. It simulates one.
 ## Follow the screen
 
 1. In the **Screen** tab, pick a side, then press or drag over the LEDs that are on that side of your screen. The strip shows the same colors while the preview is on.
-2. Pull the round handles on the drawing if your LEDs stop before the corner. If a section runs the wrong way, press its button to reverse it.
-3. Press **Play the test**. The left LEDs should turn green, the right ones red, then the top ones blue.
-4. Press **Follow the screen**.
+2. Pull the round handles on the drawing if your LEDs stop before the corner, or go past the edge of the screen. If a section runs the wrong way, press its button to reverse it.
+3. If a side of the strip is far from the screen, drag it away on the drawing. It then follows more of the screen, and its colors blend. You can also drag the colored area and its corners to choose the part it follows. Zoom in with **+** or Ctrl and the wheel, or type exact values under the drawing.
+4. Press **Play the test**. The left LEDs should turn green, the right ones red, then the top ones blue.
+5. Press **Follow the screen**.
 
 | Situation | Result |
 |---|---|
