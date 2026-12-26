@@ -206,7 +206,7 @@ Not tested yet:
 ## More
 
 - [docs/API.md](docs/API.md): control the strip from your own scripts.
-- [lepro-bluetooth](https://github.com/alexistb2904/lepro-bluetooth): the Python library that talks to the strip, with the notes on its protocol.
+- [lepro-bluetooth](https://github.com/alexistb2904/lepro-ha/tree/main/library): the Python library that talks to the strip, with the notes on its protocol.
 - [CONTRIBUTING.md](CONTRIBUTING.md): report a model or change the code.
 
 MIT license. Lepro is a trademark of its owner, and WLED is a separate project.
