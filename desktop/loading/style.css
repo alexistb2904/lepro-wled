@@ -1,0 +1,14 @@
+body { display: grid; place-content: center; justify-items: center; gap: 24px; min-height: 100vh; margin: 0; background: #14161c; color: #eef0f5; font: 16px/1.5 system-ui, sans-serif; }
+p { max-width: 46ch; margin: 0 24px; text-align: center; }
+.tape { display: flex; gap: 4px; padding: 6px; border-radius: 6px; background: #2a2e38; }
+i { width: 22px; height: 26px; border-radius: 4px; background: #ffa03c; animation: run 1.4s infinite ease-in-out; }
+i:nth-child(2) { animation-delay: .1s; }
+i:nth-child(3) { animation-delay: .2s; }
+i:nth-child(4) { animation-delay: .3s; }
+i:nth-child(5) { animation-delay: .4s; }
+i:nth-child(6) { animation-delay: .5s; }
+i:nth-child(7) { animation-delay: .6s; }
+i:nth-child(8) { animation-delay: .7s; }
+i:nth-child(9) { animation-delay: .8s; }
+@keyframes run { 0%, 60%, 100% { opacity: .2; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { i { animation: none; } }

@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check that the tag matches every version number
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$version\"" pyproject.toml
+          grep -qx "version = \"$version\"" desktop/src-tauri/Cargo.toml
+          grep -qx "__version__ = \"$version\"" src/lepro_wled/__init__.py
+          test "$(jq -r .version desktop/src-tauri/tauri.conf.json)" = "$version"
+      - run: pip install build
+      - run: python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python
+          path: dist/*
+          if-no-files-found: error
+
+  desktop:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis
+          # The oldest one still offered, because an app built there also runs on newer systems.
+          - os: ubuntu-22.04
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential libssl-dev libxdo-dev
+      - run: pip install . pyinstaller
+      - run: python desktop/build_server.py
+      - name: Check that the packed server starts
+        shell: bash
+        run: desktop/src-tauri/target/server/lepro-wled/lepro-wled serve --demo --exit-with-input < /dev/null
+      - run: npx --yes @tauri-apps/cli@2 build --bundles ${{ matrix.bundles }}
+        working-directory: desktop
+        env:
+          # The packed server carries its own data, which must stay as it is.
+          NO_STRIP: "true"
+      - name: Check that the server still starts inside the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+          desktop/src-tauri/target/release/bundle/appimage/*.AppImage --appimage-extract > /dev/null
+          "$(find squashfs-root -type f -path '*/server/lepro-wled')" serve --demo --exit-with-input < /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            desktop/src-tauri/target/release/bundle/nsis/*.exe
+            desktop/src-tauri/target/release/bundle/deb/*.deb
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  publish:
+    needs: [package, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "lepro-wled ${GITHUB_REF_NAME#v}" --generate-notes
