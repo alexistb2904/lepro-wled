@@ -44,6 +44,22 @@ rest_command:
     payload: '{"action": "{{ action }}"}'
 ```
 
+## Several lights
+
+Add `?light=` to a request under `/api` to choose the light it is for:
+
+| Value | Light |
+|---|---|
+| nothing | The first one, which is also the one WLED programs see |
+| an address, such as `?light=AA:BB:CC:DD:EE:03` | That light. The status is 404 when it was never added |
+| `all` | Every light. The answer is an error only when none of them could do it |
+
+```sh
+curl -X POST "http://127.0.0.1:8480/api/screen?light=all" -H "Content-Type: application/json" -d '{"action": "toggle"}'
+```
+
+Scenes, the name, the LEDs painted by hand and the place of the LEDs are for one light at a time, so `all` is refused there. The color profiles and `share` are common to all lights.
+
 ## Status
 
 `GET /api` returns everything the page shows. The main keys:
@@ -51,6 +67,7 @@ rest_command:
 | Key | Content |
 |---|---|
 | `strip` | `status` (`none`, `searching`, `connected`, `lost`), `error`, `address`, `model`, `support`, `firmware`, `leds` |
+| `lights` | every light added, with its `address`, `name`, `status`, `model`, `on`, `screen` (it follows the screen), `kelvin` and `colors` |
 | `on`, `brightness` | power, and 0 to 100 |
 | `mode` | `white`, `color`, `scene` or `music` |
 | `kelvin`, `colors`, `effect`, `speed`, `reverse`, `scene` | the look. `scene` is the raw text the strip stores |
@@ -73,8 +90,8 @@ Every `POST` below returns the status, unless noted.
 | `POST /api/state` | any of `on`, `brightness` (0 to 100), `kelvin` (2700 to 6500), `color`, `colors`, `palette`, `effect`, `speed` (0 to 100), `reverse`, `scene` (raw text) |
 | `POST /api/music` | `on`, and optionally `source` (`strip` or `computer`), `animation` (0 to 8), `sensitivity` (0 to 100) |
 | `POST /api/scan` | none. Returns `{"found": [...]}` after about 6 seconds |
-| `POST /api/connect` | `address` |
-| `POST /api/disconnect` | none |
+| `POST /api/connect` | `address`, and optionally `add` and `name`. With `add` true, the light joins the others. Without it, it replaces the first one |
+| `POST /api/disconnect` | none. Removes the light. When it was the first one, the next one takes its place |
 | `POST /api/scenes` | `name`. Saves the current look and returns its `id` |
 | `POST /api/scenes/{id}/play` | none |
 | `DELETE /api/scenes/{id}` | none |

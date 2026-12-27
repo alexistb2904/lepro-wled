@@ -8,7 +8,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Sequence
 
-from lepro_bluetooth import client, correct, protocol
+from lepro_bluetooth import client, correct, models, protocol
 from lepro_bluetooth.client import Found, State, Strip, Unreachable, read_state
 from lepro_bluetooth.protocol import BLACK, Color
 
@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 FASTEST = 20
 LOUD_GAP = 0.06
 LOOK_AGAIN = 30
+PATIENT = 60
 QUIET = 3.0
 # A program that says "live" and then dies never says it stopped. Hyperion sends about 25 pictures per second even when nothing moves.
 FIRST, PATIENCE = 2.0, 10.0
@@ -29,9 +30,11 @@ MOST_SCENES = 250
 
 class Light:
     def __init__(self, settings: Settings, scan=client.scan, make=Strip) -> None:
-        self.settings, self._scan, self._make = settings, scan, make
+        self.settings, self.scan_with, self.make = settings, scan, make
         self.strip: Strip | None = None
         self.status, self.error = "none", ""
+        # Shared by all the lights: two searches at the same time get in each other's way.
+        self.turn = asyncio.Lock()
         # `rest` is what the strip shows when nothing drives it. `sent` is what it was last told, pictures of a stream included.
         self.rest: dict = {}
         self.sent: dict = {}
@@ -60,6 +63,14 @@ class Light:
     @property
     def count(self) -> int:
         return self.strip.count if self.strip else client.SEGMENTS
+
+    @property
+    def plain(self) -> bool:
+        return bool(self.strip and self.strip.found.plain)
+
+    @property
+    def white(self) -> str:
+        return self.strip.found.white if self.strip else models.ADJUSTABLE
 
     @property
     def state(self) -> State:
@@ -98,11 +109,15 @@ class Light:
         if self.settings["strip"]:
             await self.use(self.settings["strip"])
 
-    async def close(self) -> None:
+    async def _settle(self) -> None:
+        """Gives the light its own look back before the connection goes."""
         if self.driver:
-            self.driver, self.frame = "", None
-            with contextlib.suppress(Unreachable, asyncio.TimeoutError):
-                await asyncio.wait_for(self._put({}), 3)
+            self.release(self.driver)
+        if self._tasks:
+            await asyncio.wait(set(self._tasks), timeout=3)
+
+    async def close(self) -> None:
+        await self._settle()
         for task in (self._keeper, self._pumper, *self._tasks):
             if task:
                 task.cancel()
@@ -113,7 +128,8 @@ class Light:
         self.settings.save()
 
     async def scan(self, seconds: float = 6.0) -> list[Found]:
-        found = await self._scan(seconds)
+        async with self.turn:
+            found = await self.scan_with(seconds)
         # A connected strip stops announcing itself, so a scan alone would make it vanish from the list.
         if self.strip and self.strip.connected and all(f.address != self.strip.address for f in found):
             found.insert(0, self.strip.found)
@@ -121,11 +137,14 @@ class Light:
 
     async def use(self, address: str) -> None:
         await self._part()
-        self.strip = self._make(address, on_report=self._adopt, on_lost=self._lost.set)
+        self.strip = self.make(address, on_report=self._adopt, on_lost=self._lost.set)
         self.settings["strip"] = address
         self.settings.save()
         self._set("searching")
         self._keeper = asyncio.create_task(self._keep())
+
+    def adopt_settings(self) -> None:
+        self.fix, self.tuned = correct.chosen(self.settings), self.settings["tuned"]
 
     async def leave(self) -> None:
         await self._part()
@@ -134,10 +153,7 @@ class Light:
         self._set("none")
 
     async def _part(self) -> None:
-        if self.driver:
-            self.driver, self.frame = "", None
-            with contextlib.suppress(Unreachable):
-                await self._put({})
+        await self._settle()
         if self._keeper:
             self._keeper.cancel()
             await asyncio.gather(self._keeper, return_exceptions=True)
@@ -151,7 +167,9 @@ class Light:
             self._lost.clear()
             try:
                 if not self.strip.connected:
-                    await self.strip.connect()
+                    # One that hangs must not keep the others waiting for their turn.
+                    async with self.turn, asyncio.timeout(PATIENT):
+                        await self.strip.connect()
                     self._adopt(self.strip.raw)
                 elif not self.driver:
                     self._adopt(await self.strip.read())
@@ -159,9 +177,9 @@ class Light:
                     # A still picture sends nothing, and the link has to be used to stay open.
                     self.sent.pop("d50", None)
                     self._fresh.set()
-            except Unreachable as error:
-                log.info("%s", error)
-                self._set("lost", str(error))
+            except (Unreachable, TimeoutError) as error:
+                log.info("%s", error or "no answer")
+                self._set("lost", str(error) or "The light does not answer.")
                 await asyncio.sleep(wait)
                 wait = min(60, wait * 2)
                 continue
@@ -252,14 +270,23 @@ class Light:
             self.rest = target
         self.changed()
 
-    async def change(
-        self, on: bool | None = None, level: float | None = None, kelvin: float | None = None, scene: str | None = None, look: dict | None = None
-    ) -> None:
+    async def change(self, **asked: object) -> None:
+        if patch := self.plan(**asked):
+            await self._put(patch)
+
+    def plan(self, on: bool | None = None, level: float | None = None, kelvin: float | None = None, scene: str | None = None, look: dict | None = None) -> dict:
+        """What to send for a change. A ValueError when the light can't do it."""
         patch: dict = dict(look or {})
         if kelvin is not None:
+            if self.white == models.NO_WHITE:
+                raise ValueError("This light has no white. Pick a color instead.")
+            if self.white == models.WARM_ONLY:
+                kelvin = protocol.WARM
             patch = {"d2": protocol.WHITE, "d4": protocol.warmth(kelvin)}
         elif scene is not None:
             patch = {"d2": protocol.SCENE, "d50": scene}
+        if self.plain:
+            patch = protocol.plain(patch)
         mode = patch.get("d2", self.rest.get("d2", protocol.SCENE))
         if level is None and (mode != self.rest.get("d2") or "d5" in patch):
             level = self.level
@@ -267,8 +294,7 @@ class Light:
             patch |= protocol.brightness(mode, level, self.rest | patch)
         if on is not None:
             patch["d1"] = int(on)
-        if patch:
-            await self._put(patch)
+        return patch
 
     async def refit(self) -> None:
         """Shows the same look again after the color profile changed."""
@@ -281,6 +307,10 @@ class Light:
 
     async def listen(self, on: bool, source: int = protocol.STRIP, animation: int = 1, sensitivity: int = 50) -> None:
         self.loud = None
+        if on and self.plain:
+            raise ValueError("This light has no music mode.")
+        if on:
+            self.take()
         if not on:
             if self.rest.get("d2") == protocol.MUSIC:
                 await self._put({"d2": self.before})
@@ -319,12 +349,18 @@ class Light:
         self.changed()
         return gone
 
-    async def play_scene(self, number: int) -> bool:
+    def scene(self, number: int) -> dict | None:
         found = next((s for s in self.settings["scenes"] if s["id"] == number), None)
-        if found:
-            values = {k: v for k, v in found["values"].items() if k in protocol.WRITABLE}
-            await self._put({**values, "d1": 1})
-        return bool(found)
+        if not found:
+            return None
+        values = {k: v for k, v in found["values"].items() if k in protocol.WRITABLE}
+        return {**(protocol.plain(values) if self.plain else values), "d1": 1}
+
+    async def play_scene(self, number: int) -> bool:
+        values = self.scene(number)
+        if values:
+            await self._put(values)
+        return bool(values)
 
     def begin(self, driver: str, by: str) -> None:
         if (driver, by) == (self.driver, self.by):
@@ -404,7 +440,8 @@ class Light:
             if self.fix and not exact:
                 fixed = {color: self.fix(color, dimmed / 1000) for color in set(shown)}
                 shown = [fixed[color] for color in shown]
-            return {"d1": 1, "d2": protocol.SCENE, "d50": protocol.scene(shown), "d52": dimmed}
+            values = {"d1": 1, "d2": protocol.SCENE, "d50": protocol.scene(shown), "d52": dimmed}
+            return protocol.plain(values) if self.plain else values
         if self.loud is not None and self.rest.get("d2") == protocol.MUSIC and self.rest.get("d1") == 1:
             return {"d62": protocol.loudness(self.loud, self.sensed["animation"])}
         return {}

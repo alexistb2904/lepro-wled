@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lepro-wled"
-version = "1.0.1"
+version = "1.1.0"
 description = "Control a Lepro Bluetooth LED strip from a computer, and present it as a WLED device"
 readme = "README.md"
 license = "MIT"
@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.10",
     "ifaddr>=0.2",
-    "lepro-bluetooth>=0.1,<0.2",
+    "lepro-bluetooth>=0.1.2,<0.2",
     "mss>=10.2",
     "pillow>=10",
     "zeroconf>=0.132",

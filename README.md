@@ -16,6 +16,7 @@ An app to control Lepro LED strip lights over Bluetooth from a Windows or Linux 
 
 - A control page in your browser: power, brightness, whites, one color or one per LED, 13 effects, your own scenes, music mode.
 - Color profiles: calibrate your strip so that white looks white, even when it is dim.
+- Several lights at once: control them together or one by one.
 - Follow the screen: the strip shows the colors at the edges of your screen, for games and films.
 - A WLED bridge: Hyperion can stream to the strip, Home Assistant can control it.
 - Commands for a terminal, and a small JSON API for scripts and buttons.
@@ -55,12 +56,25 @@ There is nothing to pair, on the strip or in the system. Don't hold the button o
    lepro-wled serve
    ```
 
-3. In the **Strip** tab, press **Look for strips**, then **Connect** next to yours.
+3. In the **Setup** tab, press **Look for lights**, then **Connect** next to yours.
 4. Go to the **Light** tab and pick a color.
 
 The strip is remembered, so the server connects to it by itself the next time.
 
 To look around without a strip, use `lepro-wled serve --demo`. It simulates one.
+
+## Several lights
+
+In the **Setup** tab, press **Look for lights** again, then **Add** next to each one. You can have up to 7, and each keeps its own name, scenes, color profile and place around the screen.
+
+Buttons at the top of the page then choose what you control:
+
+- **All lights** sends the same color, white, effect or brightness to every light. In the **Screen** tab, it makes them all follow the screen. A light that can't do what you ask is left as it is.
+- **One light** gives you everything, including its LEDs one by one, its scenes and where its LEDs are around the screen.
+
+Set the place of each light first, then choose **All lights** and press **Follow the screen**. The screen is read once for all of them, as long as they use the same **Screen** and the same **Pixels to ignore at each edge**. On Windows, lights with different ones share a slower method.
+
+Hyperion, Home Assistant and other WLED programs only see the first light. This was tried with simulated lights and never with several real ones. How many your Bluetooth adapter can hold at once depends on the adapter.
 
 ## Follow the screen
 
@@ -88,13 +102,15 @@ You can start and stop the mode from a shortcut or an automation:
 lepro-wled screen toggle
 ```
 
+With several lights, the command is for all of them.
+
 [docs/API.md](docs/API.md) shows how to do the same with a web request.
 
 ## Calibrate the colors
 
 An LED strip rarely shows the exact color it is asked for. On the S1-5, dim whites turn red. A color profile corrects what is sent to the strip, for the page, Hyperion and Home Assistant alike. The "Lepro S1-5" profile is in use from the start. To make your own:
 
-1. In the **Strip** tab, under **Color profile**, press **Calibrate**. The strip shows white at full brightness.
+1. In the **Setup** tab, under **Color profile**, press **Calibrate**. The strip shows white at full brightness.
 2. Hold a white sheet of paper near the strip and move the sliders until you see no tint. The strip follows as you move them.
 3. Press **Next** and do the same for the dimmer whites, then for red, green and blue.
 4. Give the profile a name, try a few other colors with it, and press **Save**. The strip uses it at once.
@@ -111,7 +127,7 @@ An LED strip rarely shows the exact color it is asked for. On the S1-5, dim whit
 2. Open Hyperion and go to **LED Hardware**.
 3. Choose **wled** as the controller type.
 4. Type `127.0.0.1` as the target IP.
-5. Set the number of LEDs to 25, or to the number shown in the **Strip** tab, and save.
+5. Set the number of LEDs to 25, or to the number shown in the **Setup** tab, and save.
 6. Describe where the LEDs are in the **LED Layout** part.
 
 **Hyperion on another computer**
@@ -163,10 +179,11 @@ By default, only programs on your computer can reach the strip. When you share i
 | Model | Product id | State |
 |---|---|---|
 | S1-5 | 45 | Tested |
-| Other S1, S2, N1, SW1, OE1, PG1, E1, ZB1, WL1, STV1 | 42, 44, 46, 47, 50, 55, 63, 68 to 70, 72 to 75, 88, 96 to 112, 115 to 118 | Should work, never tried |
-| Lamps, bulbs and spots | other ids above 33 | Power and brightness at most |
+| ZB1 string lights | 55 | Tried by a user with [lepro-ha](https://github.com/alexistb2904/lepro-ha), not with this program. Their white is always warm |
+| Other S1, S2, N1, SW1, OE1, PG1, E1, EE1, WL1, STV1 | 42, 44, 46, 47, 50, 63, 68 to 70, 72 to 75, 88, 96 to 112, 115 to 118 | Should work, never tried |
+| Lamps, bulbs and spots | other ids above 33 | Should work with one color at a time and white if they have it, never tried. No effects, no scenes, no music |
 | Models with a product id of 33 or lower | 1 to 33 | Won't work. They only use Wi-Fi and the Lepro servers |
-| Plugs | 77 to 79, 82, 83, 86 | Won't work |
+| Plugs and cameras | 77 to 79, 82, 83, 86, 95, 113, 114, 123 | Won't work |
 
 `lepro-wled scan` tells you which one you have. An S1-5 from an older series can have the id 23, which won't work. If you try another model, please [say how it went](CONTRIBUTING.md#report-a-model).
 
@@ -189,19 +206,19 @@ Not tested yet:
 
 **The connection drops.** The server looks for the strip again by itself, about once a minute after the first tries. Distance and walls are the usual cause.
 
-**Dark whites turn red.** When its LEDs are set one by one, the strip rounds the green and blue of a dark color down to nothing before the red. The "Lepro S1-5" color profile makes up for it: dim whites get more green and blue, and the darkest ones, which the strip can't show, are off. Check that it is chosen in the **Strip** tab. It was tuned on a single S1-5, so if yours still shows a tint, [calibrate it](#calibrate-the-colors).
+**Dark whites turn red.** When its LEDs are set one by one, the strip rounds the green and blue of a dark color down to nothing before the red. The "Lepro S1-5" color profile makes up for it: dim whites get more green and blue, and the darkest ones, which the strip can't show, are off. Check that it is chosen in the **Setup** tab. It was tuned on a single S1-5, so if yours still shows a tint, [calibrate it](#calibrate-the-colors).
 
 **Dark scenes go off when following the screen.** Raise **Minimum brightness** in the settings of the **Screen** tab. Whites need about 15 %. The color stays the same, black becomes a faint white, and the LEDs you painted Dark stay off.
 
 **The test shows the colors on the wrong side.** Paint the LEDs again with the preview on and check them against your screen. If only the order inside a side is wrong, reverse that section.
 
-**The colors of a program don't show up.** The **Programs** tab says who drives the strip. If you took the strip back by hand, press **Let it drive the strip**.
+**The colors of a program don't show up.** The **Programs** tab says who drives the strip. If you took the strip back by hand, press **Let it stream**.
 
 **Another program already uses the ports.** The server needs UDP 4048 for Hyperion. A second copy of this server, or another WLED bridge, can hold it. The page names the ports that are taken. Close the other program, then start this server again.
 
 ## Limits
 
-- One strip per server.
+- 7 lights per server. WLED programs only see the first one.
 - 20 pictures per second at most, and a brightness of at least 10 % for colors and effects. Both are limits of the strip.
 - The strip never says what an effect looks like at a given moment, so the moving picture on the page is an estimate.
 - The music mode can use the microphone of the strip, if it has one. Otherwise the page listens, and it has to stay open. In the Linux app, listening may need the page in a real browser instead.

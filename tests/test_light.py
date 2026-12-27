@@ -261,3 +261,26 @@ async def test_an_exact_color_skips_the_correction(light, fake):
     await until(lambda: fake.colors == [(48, 48, 48)] * 25)
     light.show("screen", [(48, 48, 48)] * 25, 1)
     await until(lambda: fake.colors == [(48, 55, 70)] * 25)
+
+
+async def test_a_bulb_shows_one_color_at_a_time(light, fake):
+    await light.use("AA:BB:CC:DD:EE:02")
+    await until(lambda: light.status == "connected")
+    assert (light.plain, light.count) == (True, 1)
+    await light.change(look=protocol.look([(128, 0, 0)], "breathe"), level=0.5)
+    assert (fake.points["d2"], fake.points["d5"]) == (protocol.COLOR, protocol.hsv(RED, 0.5))
+    light.receive("127.0.0.1", pixels(BLUE, 1), 0.1)
+    await until(lambda: fake.points["d5"] == protocol.hsv(BLUE, 0.5))
+    with pytest.raises(ValueError):
+        await light.listen(True)
+    with pytest.raises(ValueError):
+        await light.change(scene="N01:Y25444546405000500000032101;")
+    assert all("d50" not in values and "d52" not in values for values in fake.got)
+
+
+async def test_string_lights_have_one_white(light, fake):
+    await light.use("AA:BB:CC:DD:EE:03")
+    await until(lambda: light.status == "connected")
+    assert (light.plain, light.white, light.strip.found.string) == (False, "warm", True)
+    await light.change(kelvin=6500, level=0.4)
+    assert (fake.points["d2"], fake.points["d3"], fake.points["d4"]) == (protocol.WHITE, 400, 0)

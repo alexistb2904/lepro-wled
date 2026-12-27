@@ -90,6 +90,10 @@ class Wled:
         self.port = 80
         self.saved_at = int(time.time())
 
+    @property
+    def tunable(self) -> bool:
+        return self.light.white == models.ADJUSTABLE
+
     def look(self) -> tuple[Look, int]:
         state = self.light.state
         if state.kelvin:
@@ -132,7 +136,7 @@ class Wled:
                     "bri": self.part,
                     "cct": cct,
                     "set": 0,
-                    "lc": 5,
+                    "lc": 5 if self.tunable else 1,
                     "col": [list(color) for color in self._colors(look)],
                     "fx": NAMES.index(look.effect),
                     "sx": round(look.speed * 2.55),
@@ -169,11 +173,11 @@ class Wled:
                 "maxpwr": 0,
                 "maxseg": 1,
                 "bootps": 0,
-                "seglc": [5],
-                "lc": 5,
+                "seglc": [5 if self.tunable else 1],
+                "lc": 5 if self.tunable else 1,
                 "rgbw": False,
                 "wv": 0,
-                "cct": 1,
+                "cct": int(self.tunable),
             },
             "str": False,
             "name": light.settings["name"],
@@ -240,7 +244,7 @@ class Wled:
         given = [parse_color(color) if color else None for color in wanted["col"][:3]] if isinstance(wanted.get("col"), list) else []
         self.colors = [new or old for new, old in zip([*given, None, None, None], self.colors, strict=False)]
         cct = wanted.get("cct")
-        if isinstance(cct, int) and not isinstance(cct, bool) and (given[0] == WHITE if given and given[0] else self.light.state.kelvin):
+        if self.tunable and isinstance(cct, int) and not isinstance(cct, bool) and (given[0] == WHITE if given and given[0] else self.light.state.kelvin):
             out["kelvin"] = cct if cct > 255 else WARMEST + max(0, cct) / 255 * (COLDEST - WARMEST)
         elif given and given[0] and self.palette in (0, 1):
             colors, painted = [given[0]] * self.light.count, True

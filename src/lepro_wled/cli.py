@@ -14,7 +14,7 @@ from pathlib import Path
 
 from lepro_bluetooth import correct, protocol
 from lepro_bluetooth.client import SILENT, Strip, Unreachable, scan
-from lepro_bluetooth.fake import ADDRESS, FakeStrip
+from lepro_bluetooth.fake import ADDRESS, LIGHTS, FakeStrip
 
 from . import __version__, wled
 from .light import Light
@@ -74,13 +74,18 @@ def given_scene(value: str) -> str:
 async def serve(args: argparse.Namespace) -> None:
     settings = Settings(None if args.demo else args.settings)
     if args.demo:
-        fake = FakeStrip(delay=0.015)
+        fakes = {found.address: FakeStrip(15 if found.string else 25, delay=0.015) for found in LIGHTS}
         settings["strip"] = ADDRESS
-        light = Light(settings, fake.scan, lambda address, **more: Strip(address, fake.dial, fake.find, **more))
-    else:
-        light = Light(settings)
+
+        def make(address: str, **more: object) -> Strip:
+            fake = fakes.setdefault(address, FakeStrip(delay=0.015))
+            return Strip(address, fake.dial, fake.find, **more)
+
+        light = Light(settings, fakes[ADDRESS].scan, make)
     if args.address:
-        settings["strip"] = args.address.upper()
+        settings.lead(args.address.upper())
+    if not args.demo:
+        light = Light(settings)
     server = Server(light, args.port, args.share, args.demo)
     done, loop = asyncio.Event(), asyncio.get_running_loop()
 
@@ -171,7 +176,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO if getattr(args, "verbose", False) else logging.WARNING, format="%(message)s")
     try:
         if args.command == "screen":
-            now = call(f"{(args.url or running()).rstrip('/')}/api/screen", {"action": args.action})
+            now = call(f"{(args.url or running()).rstrip('/')}/api/screen?light=all", {"action": args.action})
             print("Following the screen." if now["screen"]["on"] else "Not following the screen.")
         else:
             asyncio.run(serve(args) if args.command == "serve" else listed() if args.command == "scan" else direct(args))

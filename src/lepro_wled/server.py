@@ -9,6 +9,7 @@ import re
 import secrets
 import socket
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -21,7 +22,7 @@ from zeroconf.asyncio import AsyncZeroconf
 
 from . import __version__, wled
 from .light import FASTEST, Light
-from .screen import Follow
+from .screen import Follow, Sight
 from .wled import Wled, hexed, parse_color
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,9 @@ log = logging.getLogger(__name__)
 PAGE = Path(__file__).parent / "page"
 LOCAL = ("127.0.0.1", "::1", "localhost")
 MOST_PROFILES = 30
+# Bluetooth adapters rarely hold more connections than that.
+MOST_LIGHTS = 7
+ALL = "all"
 PORTS = (80, *range(8480, 8490))
 HOME = (".local", ".lan", ".home", ".home.arpa", ".internal", ".fritz.box")
 MODES = {protocol.WHITE: "white", protocol.COLOR: "color", protocol.SCENE: "scene", protocol.MUSIC: "music"}
@@ -123,24 +127,78 @@ class Udp(asyncio.DatagramProtocol):
         self.take(data, addr[0])
 
 
+@dataclass(eq=False)
+class Unit:
+    light: Light
+    screen: Follow
+
+
 class Server:
     def __init__(self, light: Light, port: int | None = None, shared: bool | None = None, demo: bool = False) -> None:
+        self.news = asyncio.Event()
+        # Other programs only see the first light, as one WLED device.
         self.light, self.demo = light, demo
         self.wled = Wled(light)
-        self.screen = Follow(light)
+        self.sights: dict[str, Sight] = {}
+        self.screen = Follow(light, self.sights)
+        self.settings = light.settings
+        self.units = [Unit(light, self.screen)]
+        for one in self.settings["others"][: MOST_LIGHTS - 1]:
+            self._join(one)
         self.asked, self.port = port, port or PORTS[0]
         self.shared = light.settings["share"] if shared is None else shared
-        self.pages: set[web.WebSocketResponse] = set()
+        # Each open page, and the light it shows.
+        self.pages: dict[web.WebSocketResponse, str] = {}
         self.programs: set[web.WebSocketResponse] = set()
         self.udp: list[asyncio.DatagramTransport] = []
         self.closed_ports: list[int] = []
-        self.news, self.moving = asyncio.Event(), asyncio.Lock()
+        self.moving, self.joining = asyncio.Lock(), asyncio.Lock()
         self.zeroconf: AsyncZeroconf | None = None
         self.announced: ServiceInfo | None = None
         self.site: web.TCPSite | None = None
         self.runner: web.AppRunner | None = None
         self.teller: asyncio.Task | None = None
         self.mover: asyncio.Task | None = None
+
+    def _join(self, settings: dict) -> Unit:
+        light = Light(settings, self.light.scan_with, self.light.make)
+        light.turn = self.light.turn
+        light.listeners.add(self.news.set)
+        self.units.append(Unit(light, Follow(light, self.sights)))
+        return self.units[-1]
+
+    def named(self, address: str) -> list[Unit]:
+        """The lights an address stands for: all of them, one, or the first when it is empty."""
+        if address == ALL:
+            return self.units
+        if not address:
+            return self.units[:1]
+        found = [unit for unit in self.units if unit.light.settings["strip"] == address.upper()]
+        if not found:
+            raise web.HTTPNotFound
+        return found
+
+    def chosen(self, request: web.Request) -> list[Unit]:
+        return self.named(request.query.get("light", ""))
+
+    def only(self, request: web.Request) -> Unit:
+        found = self.chosen(request)
+        if request.query.get("light") == ALL and len(found) > 1:
+            raise ValueError("this is for one light at a time")
+        return found[0]
+
+    async def each(self, request: web.Request, work) -> web.Response:
+        """Does the same with every light asked for. One that can't is only an error when none could."""
+        said = await asyncio.gather(*(work(unit) for unit in self.chosen(request)), return_exceptions=True)
+        wrong = [one for one in said if isinstance(one, Exception)]
+        if len(wrong) == len(said):
+            raise wrong[0]
+        for one in wrong:
+            log.info("one light was left out: %s", one or type(one).__name__)
+        return self.shown(request)
+
+    def shown(self, request: web.Request) -> web.Response:
+        return web.json_response(self.status(request.query.get("light", "")))
 
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self.guard], client_max_size=256 * 1024)
@@ -210,8 +268,9 @@ class Server:
     async def start(self) -> None:
         self.runner = web.AppRunner(self.app(), access_log=None, handle_signals=False, shutdown_timeout=2)
         await self.runner.setup()
-        await self.light.start()
         self.light.listeners.add(self.news.set)
+        for unit in self.units:
+            await unit.light.start()
         await self.open()
         self.teller = asyncio.create_task(self.tell())
 
@@ -219,8 +278,9 @@ class Server:
         if self.teller:
             self.teller.cancel()
         await self.shut()
-        await self.screen.close()
-        await self.light.close()
+        for unit in self.units:
+            await unit.screen.close()
+        await asyncio.gather(*(unit.light.close() for unit in self.units))
         for socket_ in (*self.pages, *self.programs):
             await socket_.close()
         if self.runner:
@@ -299,25 +359,45 @@ class Server:
             await zeroconf.async_close()
 
     async def tell(self) -> None:
-        drawn = None
+        drawn: dict = {}
         while True:
-            live = self.light.driver and self.pages
+            live = self.pages and any(unit.light.driver for unit in self.units)
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.news.wait(), 0.1 if live else None)
             if not self.news.is_set():
-                frame = self.light.frame and self.light.frame[0]
-                now = ([hexed(color) for color in frame] if frame else [], self.light.rate())
-                if now != drawn:
-                    drawn = now
-                    await self._send(self.pages, {"live": now[0], "fps": now[1]})
+                for address, pages in self._by_light().items():
+                    if not self._has(address):
+                        continue
+                    light = self.named(address)[0].light
+                    frame = light.frame and light.frame[0]
+                    now = {"live": [hexed(color) for color in frame] if frame else [], "fps": light.rate()}
+                    if address == ALL:
+                        now["lights"] = self._briefs()
+                    if now != drawn.get(address):
+                        drawn[address] = now
+                        await self._send(pages, now)
                 continue
             self.news.clear()
             if self.light.status == "connected" and not self.announced:
                 async with self.moving:
                     await self.announce()
-            await self._send(self.pages, self.status())
+            for address, pages in self._by_light().items():
+                # A light can be removed while a page is slow to take its message.
+                if self._has(address):
+                    await self._send(pages, self.status(address))
             await self._send(self.programs, {"state": self.wled.state(), "info": self.wled.info()})
             await asyncio.sleep(0.05)
+
+    def _has(self, address: str) -> bool:
+        return address in ("", ALL) or any(unit.light.settings["strip"] == address for unit in self.units)
+
+    def _by_light(self) -> dict[str, set[web.WebSocketResponse]]:
+        out: dict = {}
+        for socket_, address in list(self.pages.items()):
+            if not self._has(address):
+                address = self.pages[socket_] = ""
+            out.setdefault(address, set()).add(socket_)
+        return out
 
     async def _send(self, sockets: set[web.WebSocketResponse], message: dict) -> None:
         if not sockets:
@@ -327,7 +407,8 @@ class Server:
             try:
                 await asyncio.wait_for(socket_.send_str(body), 2)
             except (TimeoutError, ConnectionError, RuntimeError):
-                sockets.discard(socket_)
+                self.programs.discard(socket_)
+                self.pages.pop(socket_, None)
 
     def take_ddp(self, data: bytes, by: str) -> None:
         if found := wled.ddp(data, self.light.count):
@@ -400,21 +481,59 @@ class Server:
         socket_ = web.WebSocketResponse(heartbeat=30, max_msg_size=1024)
         await socket_.prepare(request)
         await socket_.send_json(self.status())
-        self.pages.add(socket_)
+        self.pages[socket_] = ""
         self.news.set()
         try:
             async for message in socket_:
-                if message.type == WSMsgType.TEXT and re.fullmatch(r"[0-9]{1,3}", message.data):
-                    self.light.hear(int(message.data))
+                if message.type != WSMsgType.TEXT:
+                    continue
+                if heard := re.fullmatch(r"([0-9]{1,3}) ?(\S*)", message.data):
+                    for unit in self.named(heard[2]) if self._has(heard[2]) else ():
+                        unit.light.hear(int(heard[1]))
+                elif message.data.startswith("light "):
+                    self.pages[socket_] = message.data[6:]
+                    self.news.set()
         finally:
-            self.pages.discard(socket_)
+            self.pages.pop(socket_, None)
         return socket_
 
     def _found(self, light: Found) -> dict:
         return {"address": light.address, "name": light.name, "signal": light.signal, "model": light.model, "support": light.support, "refusal": light.refusal}
 
-    def status(self) -> dict:
-        light, state = self.light, self.light.state
+    def _brief(self, unit: Unit) -> dict:
+        light, strip = unit.light, unit.light.strip
+        look = light.frame[0] if light.frame else light.state.colors
+        return {
+            "address": light.settings["strip"],
+            "name": light.settings["name"],
+            "status": light.status,
+            "model": strip.found.model if strip else "",
+            "on": light.rest.get("d1") == 1,
+            "screen": unit.screen.on,
+            "kelvin": light.state.kelvin,
+            "colors": [hexed(color) for color in look],
+        }
+
+    def status(self, address: str = "") -> dict:
+        found = self.named(address)
+        # All together, they show as the first one that answers.
+        unit = next((one for one in found if one.light.status == "connected"), found[0])
+        out = self._status(unit)
+        if address == ALL:
+            out["on"] = any(one.light.rest.get("d1") == 1 for one in found)
+            out["screen"]["on"] = any(one.screen.on for one in found)
+            out["screen"]["testing"] = any(one.screen.testing is not None for one in found)
+            whites = [one.light.white for one in found if one.light.status == "connected"]
+            out["strip"]["white"] = next((white for white in (models.ADJUSTABLE, models.WARM_ONLY) if white in whites), models.NO_WHITE)
+            out["strip"]["plain"] = all(one.light.plain for one in found)
+            out["strip"]["string"] = False
+        return {**out, "lights": self._briefs()}
+
+    def _briefs(self) -> list[dict]:
+        return [self._brief(one) for one in self.units if one.light.settings["strip"]]
+
+    def _status(self, unit: Unit) -> dict:
+        light, state = unit.light, unit.light.state
         strip, rest = light.strip, light.rest
         mode = MODES.get(rest.get("d2"), "scene")
         frame = light.frame and light.frame[0]
@@ -430,6 +549,9 @@ class Server:
                 "support": models.support(strip.found.pid or strip.info.pid, strip.found.version) if strip else "",
                 "firmware": strip.info.firmware if strip else "",
                 "leds": light.count,
+                "white": light.white,
+                "string": bool(strip and strip.found.string),
+                "plain": light.plain,
             },
             "on": rest.get("d1") == 1,
             "brightness": round(light.level * 100),
@@ -446,7 +568,7 @@ class Server:
                 **{k: light.sensed[k] for k in ("animation", "sensitivity")},
             },
             "driver": {"kind": light.driver, "by": light.by, "held": light.muted},
-            "screen": self.screen.status(),
+            "screen": unit.screen.status(),
             "live": [hexed(color) for color in frame] if frame else [],
             "fps": light.rate(),
             "rate": light.settings["rate"],
@@ -456,38 +578,91 @@ class Server:
                 "closed": self.closed_ports,
                 "addresses": addresses() if self.shared else [],
             },
-            "scenes": [{"id": s["id"], "name": s["name"], **self._preview(s["values"])} for s in light.settings["scenes"]],
+            "scenes": [{"id": s["id"], "name": s["name"], **self._preview(light, s["values"])} for s in light.settings["scenes"]],
             "scene_id": light.scene_id,
             "profile": light.settings["profile"],
             "profiles": correct.every(light.settings["profiles"]),
         }
 
-    def _preview(self, values: dict) -> dict:
-        look = read_state(values, self.light.count)
+    def _preview(self, light: Light, values: dict) -> dict:
+        look = read_state(values, light.count)
         return {"colors": [hexed(color) for color in look.colors], "kelvin": look.kelvin, "effect": look.effect}
 
-    async def get_status(self, _: web.Request) -> web.Response:
-        return web.json_response(self.status())
+    async def get_status(self, request: web.Request) -> web.Response:
+        return self.shown(request)
 
     async def get_catalog(self, _: web.Request) -> web.Response:
         return web.json_response(wled.catalog())
 
     async def scan(self, _: web.Request) -> web.Response:
-        return web.json_response({"found": [self._found(light) for light in await self.light.scan()]})
+        found = await self.light.scan()
+        heard = {light.address for light in found}
+        found += [unit.light.strip.found for unit in self.units if unit.light.status == "connected" and unit.light.strip.address not in heard]
+        return web.json_response({"found": [self._found(light) for light in found]})
 
     async def connect(self, request: web.Request) -> web.Response:
-        address = text((await body_of(request)).get("address"), "address")
+        body = await body_of(request)
+        address, add = text(body.get("address"), "address"), truth(body, "add") if "add" in body else False
+        name = text(body.get("name", "Lepro"), "name")
         if not re.fullmatch(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}|[0-9A-Fa-f-]{36}", address):
             raise ValueError("address is a Bluetooth address such as AA:BB:CC:DD:EE:FF")
-        await self.light.use(address.upper())
+        address = address.upper()
+        async with self.joining:
+            known = next((unit.light for unit in self.units if unit.light.settings["strip"] == address), None)
+            if known:
+                if known.status != "connected":
+                    await known.use(address)
+            else:
+                if add and self.settings["strip"]:
+                    if len(self.units) >= MOST_LIGHTS:
+                        raise ValueError(f"{MOST_LIGHTS} lights at most")
+                    unit = self._join(self.settings.add(address, self._free_name(name)))
+                    await unit.light.start()
+                    self.settings.save()
+                else:
+                    if add and self.settings["name"] == "Lepro":
+                        self.settings["name"] = self._free_name(name)
+                    await self.light.use(address)
+        return web.json_response(self.status(address))
+
+    def _free_name(self, name: str) -> str:
+        taken = {unit.light.settings["name"] for unit in self.units if unit.light.settings["strip"]}
+        return next(name if i == 1 else f"{name} {i}" for i in range(1, MOST_LIGHTS + 2) if (name if i == 1 else f"{name} {i}") not in taken)
+
+    async def disconnect(self, request: web.Request) -> web.Response:
+        async with self.joining:
+            unit = self.only(request)
+            if unit is not self.units[0]:
+                self.units.remove(unit)
+                await unit.screen.close()
+                await unit.light.close()
+                self.settings["others"].remove(unit.light.settings)
+                self.settings.save()
+            elif len(self.units) == 1:
+                await self.light.leave()
+            else:
+                await self._promote()
+        self.news.set()
         return web.json_response(self.status())
 
-    async def disconnect(self, _: web.Request) -> web.Response:
+    async def _promote(self) -> None:
+        """The first light leaves, and the next one takes its place in front of the other programs."""
+        await self.screen.stop()
         await self.light.leave()
-        return web.json_response(self.status())
+        heir = self.units.pop(1)
+        await heir.screen.close()
+        await heir.light.close()
+        self.settings["others"].remove(heir.light.settings)
+        self.settings.update(heir.light.settings)
+        self.light.adopt_settings()
+        self.screen.set(heir.screen.options)
+        self.wled.saved_at += 1
+        await self.light.use(self.settings["strip"])
+        async with self.moving:
+            await self.silence()
 
     async def set_state(self, request: web.Request) -> web.Response:
-        body, light = await body_of(request), self.light
+        body = await body_of(request)
         known = {"on", "brightness", "kelvin", "color", "colors", "palette", "effect", "speed", "reverse", "scene"}
         if not body or body.keys() - known:
             raise ValueError(f"known keys: {', '.join(sorted(known))}")
@@ -500,16 +675,21 @@ class Server:
             change["kelvin"] = number(body, "kelvin", protocol.WARM, protocol.COLD)
         elif "scene" in body:
             change["scene"] = protocol.check_scene(body["scene"])
-        elif body.keys() & {"color", "colors", "palette", "effect", "speed", "reverse"}:
-            change["look"] = self._look(body)
-        if change.keys() & {"kelvin", "scene", "look"}:
-            light.take()
-            change.setdefault("on", True)
-        await light.change(**change)
-        return web.json_response(self.status())
+        paints = bool(body.keys() & {"color", "colors", "palette", "effect", "speed", "reverse"}) and not change.keys() & {"kelvin", "scene"}
 
-    def _look(self, body: dict) -> dict:
-        now, count = self.light.state, self.light.count
+        async def work(unit: Unit) -> None:
+            mine = {**change, "look": self._look(unit.light, body)} if paints else dict(change)
+            if mine.keys() & {"kelvin", "scene", "look"}:
+                mine.setdefault("on", True)
+                # Refused before the screen or a program loses the light.
+                unit.light.plan(**mine)
+                unit.light.take()
+            await unit.light.change(**mine)
+
+        return await self.each(request, work)
+
+    def _look(self, light: Light, body: dict) -> dict:
+        now, count = light.state, light.count
         colors = now.colors or [wled.WHITE] * count
         if "color" in body or "colors" in body:
             given = body["colors"] if "colors" in body else [body["color"]]
@@ -528,37 +708,43 @@ class Server:
         return protocol.look(colors, effect, number(body, "speed", 0, 100, now.speed), reverse)
 
     async def set_music(self, request: web.Request) -> web.Response:
-        body, sensed = await body_of(request), self.light.sensed
+        body, sensed = await body_of(request), self.chosen(request)[0].light.sensed
         source = body.get("source", "strip" if sensed["source"] == protocol.STRIP else "computer")
         if source not in ("strip", "computer"):
             raise ValueError("source is strip or computer")
         animation = int(number(body, "animation", 0, len(protocol.ANIMATIONS) - 1, sensed["animation"]))
         sensitivity = int(number(body, "sensitivity", 0, 100, sensed["sensitivity"]))
         on = truth(body, "on")
-        if on:
-            self.light.take()
-        await self.light.listen(on, protocol.STRIP if source == "strip" else protocol.PHONE, animation, sensitivity)
-        return web.json_response(self.status())
+
+        async def work(unit: Unit) -> None:
+            await unit.light.listen(on, protocol.STRIP if source == "strip" else protocol.PHONE, animation, sensitivity)
+
+        return await self.each(request, work)
 
     async def save_scene(self, request: web.Request) -> web.Response:
-        kept = self.light.save_scene(text((await body_of(request)).get("name"), "name"))
+        kept = self.only(request).light.save_scene(text((await body_of(request)).get("name"), "name"))
         self.wled.saved_at += 1
         return web.json_response({"id": kept["id"], "name": kept["name"]})
 
     async def play_scene(self, request: web.Request) -> web.Response:
-        self.light.take()
-        if not await self.light.play_scene(int(request.match_info["id"])):
+        light, number_ = self.only(request).light, int(request.match_info["id"])
+        if not light.scene(number_):
             raise web.HTTPNotFound
-        return web.json_response(self.status())
+        light.take()
+        await light.play_scene(number_)
+        return self.shown(request)
 
     async def drop_scene(self, request: web.Request) -> web.Response:
-        if not self.light.drop_scene(int(request.match_info["id"])):
+        if not self.only(request).light.drop_scene(int(request.match_info["id"])):
             raise web.HTTPNotFound
         self.wled.saved_at += 1
-        return web.json_response(self.status())
+        return self.shown(request)
 
     async def set_settings(self, request: web.Request) -> web.Response:
-        body, settings = await body_of(request), self.light.settings
+        body, chosen = await body_of(request), self.chosen(request)
+        settings = chosen[0].light.settings
+        if "name" in body:
+            self.only(request)
         if not body or body.keys() - {"rate", "name", "share", "profile"}:
             raise ValueError("known keys: rate, name, share, profile")
         profile = body.get("profile", settings["profile"])
@@ -570,23 +756,27 @@ class Server:
         if share != self.shared:
             if request.remote not in LOCAL:
                 raise web.HTTPForbidden(text="only this computer can change that")
-            settings["share"] = share
-        settings.update(rate=rate, name=name)
-        settings.save()
-        if profile != settings["profile"]:
-            settings["profile"] = profile or ""
-            await self.light.refit()
+            self.settings["share"] = share
+        for light in (unit.light for unit in chosen):
+            if "rate" in body:
+                light.settings["rate"] = rate
+            if "name" in body:
+                light.settings["name"] = name
+            if "profile" in body and profile != light.settings["profile"]:
+                light.settings["profile"] = profile or ""
+                await light.refit()
+        self.settings.save()
         self.news.set()
         if share != self.shared:
             # After the answer: this very connection uses the port that is about to move.
             asyncio.get_running_loop().call_later(0.2, self._moving, share)
-        return web.json_response(self.status())
+        return self.shown(request)
 
     def _moving(self, share: bool) -> None:
         self.mover = asyncio.create_task(self.move(share))
 
     async def save_profile(self, request: web.Request) -> web.Response:
-        body, settings = await body_of(request), self.light.settings
+        body, settings = await body_of(request), self.settings
         profile, mine = correct.clean(body), settings["profiles"]
         at = next((i for i, known in enumerate(mine) if known["id"] == body.get("id")), len(mine))
         if at == MOST_PROFILES:
@@ -597,22 +787,21 @@ class Server:
         return web.json_response(profile)
 
     async def drop_profile(self, request: web.Request) -> web.Response:
-        gone, settings = request.match_info["id"], self.light.settings
+        gone, settings = request.match_info["id"], self.settings
         left = [profile for profile in settings["profiles"] if profile["id"] != gone]
         if len(left) == len(settings["profiles"]):
             raise web.HTTPNotFound
-        used, settings["profiles"] = settings["profile"] == gone, left
-        if used:
-            settings["profile"] = correct.S1_5["id"]
-        await self._refit(settings["profile"] if used else gone)
-        return web.json_response(self.status())
+        settings["profiles"] = left
+        await self._refit(gone, correct.S1_5["id"])
+        return self.shown(request)
 
-    async def _refit(self, changed: str) -> None:
-        if changed == self.light.settings["profile"]:
-            await self.light.refit()
-        else:
-            self.light.settings.save()
-            self.light.changed()
+    async def _refit(self, changed: str, instead: str = "") -> None:
+        for light in (unit.light for unit in self.units):
+            if light.settings["profile"] == changed:
+                light.settings["profile"] = instead or changed
+                await light.refit()
+        self.settings.save()
+        self.news.set()
 
     async def try_color(self, request: web.Request) -> web.Response:
         body = await body_of(request)
@@ -621,7 +810,11 @@ class Server:
             raise ValueError("color is a color such as #ff8800, or empty to stop")
         if color and body.get("profile") is not None:
             color = correct.Correction(correct.clean(body["profile"]))(color)
-        self.screen.paint([color] * self.light.count if color else [], exact=True)
+        chosen = self.chosen(request)
+        there = [unit for unit in chosen if unit.light.status == "connected"]
+        for unit in there or chosen:
+            if color or unit.screen.draft:
+                unit.screen.paint([color] * unit.light.count if color else [], exact=True)
         return web.json_response({"success": True})
 
     async def set_driver(self, request: web.Request) -> web.Response:
@@ -629,30 +822,40 @@ class Server:
         if self.light.muted:
             self.light.release("stream")
         self.light.changed()
-        return web.json_response(self.status())
+        return self.shown(request)
 
-    async def get_screen(self, _: web.Request) -> web.Response:
-        monitors = [] if self.screen.status()["obstacle"] else await self.screen.sight.monitors()
-        return web.json_response({**self.screen.status(), "monitors": monitors})
+    async def get_screen(self, request: web.Request) -> web.Response:
+        screen = self.chosen(request)[0].screen
+        monitors = [] if screen.status()["obstacle"] else await screen.sight.monitors()
+        return web.json_response({**screen.status(), "monitors": monitors})
 
     async def set_screen(self, request: web.Request) -> web.Response:
         body = await body_of(request)
         if not body or body.keys() - {"action", "options"} or not isinstance(body.get("options", {}), dict):
             raise ValueError("known keys: action (on, off, toggle or test) and options")
-        if "options" in body:
-            self.screen.set(body["options"])
-        if "action" in body:
-            await self.screen.act(body["action"])
-        return web.json_response(self.status())
+        chosen, action = self.chosen(request), body.get("action")
+        if len(chosen) > 1 and "parts" in body.get("options", {}):
+            raise ValueError("the place of the LEDs is for one light at a time")
+        if action == "toggle":
+            action = "off" if any(unit.screen.on for unit in chosen) else "on"
 
-    async def see_screen(self, _: web.Request) -> web.Response:
-        return web.json_response(self.screen.view())
+        async def work(unit: Unit) -> None:
+            if "options" in body:
+                unit.screen.set(body["options"])
+            if "action" in body:
+                await unit.screen.act(action)
+
+        return await self.each(request, work)
+
+    async def see_screen(self, request: web.Request) -> web.Response:
+        found = self.chosen(request)
+        return web.json_response(next((unit for unit in found if unit.screen.busy), found[0]).screen.view())
 
     async def paint_screen(self, request: web.Request) -> web.Response:
         colors = (await body_of(request)).get("colors")
         if not isinstance(colors, list) or len(colors) > 1000 or None in (parsed := [parse_color(color) for color in colors]):
             raise ValueError("colors is a list of colors such as #ff8800, one per LED")
-        self.screen.paint(parsed)
+        self.only(request).screen.paint(parsed)
         return web.json_response({"success": True})
 
     async def index(self, _: web.Request) -> web.FileResponse:

@@ -9,9 +9,13 @@ import pytest
 from aiohttp import web
 from conftest import until
 from lepro_bluetooth import protocol
+from lepro_bluetooth.client import Strip
+from lepro_bluetooth.fake import FakeStrip
+from PIL import Image
 
-from lepro_wled import wled
+from lepro_wled import screen, wled
 from lepro_wled.server import Server, trusted_host
+from lepro_wled.settings import Settings
 
 RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
 
@@ -197,7 +201,7 @@ async def test_our_own_api(http, light, fake):
     assert now["on"] and now["scene_id"] == kept["id"]
     async with http.delete(f"/api/scenes/{kept['id']}") as answer:
         assert (await answer.json())["scenes"] == []
-    assert len((await post("/api/scan", {}))["found"]) == 3
+    assert len((await post("/api/scan", {}))["found"]) == 4
     assert (await post("/api/settings", {"rate": 10, "name": "Desk"}))["rate"] == 10
     for body in (
         {},
@@ -366,3 +370,84 @@ async def test_sharing_moves_every_port(server, http, monkeypatch):
     await server.move(False)
     assert not announced
     assert server.site._server.sockets[0].getsockname()[0] == "127.0.0.1" and server.zeroconf is None
+
+
+async def test_several_lights(http, fake, server, tmp_path, monkeypatch):
+    bulb, string = "AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:03"
+    others = {address: FakeStrip(15) for address in (bulb, string)}
+    server.settings.path = tmp_path / "settings.json"
+    server.light.make = lambda address, **more: Strip(address, others[address].dial, others[address].find, **more)
+
+    async def post(path, body, status=200):
+        async with http.post(path, json=body) as answer:
+            assert answer.status == status, await answer.text()
+            return await answer.json()
+
+    first = server.settings["strip"]
+    for address in (bulb, string, string):
+        await post("/api/connect", {"address": address, "add": True, "name": "Desk"})
+    assert [unit.light.settings["name"] for unit in server.units] == ["Lepro", "Desk", "Desk 2"]
+    await until(lambda: all(unit.light.status == "connected" for unit in server.units))
+
+    # One at a time, or all of them.
+    await post(f"/api/state?light={bulb}", {"color": "#0000ff"})
+    assert others[bulb].colors[0] == BLUE != fake.colors[0]
+    now = await post("/api/state?light=all", {"color": "#ff0000", "brightness": 50})
+    assert fake.colors[0] == others[bulb].colors[0] == others[string].colors[0] == RED and [one["on"] for one in now["lights"]] == [True] * 3
+    await post("/api/state?light=all", {"kelvin": 5000})
+    assert fake.points["d4"] == others[bulb].points["d4"] != 0 == others[string].points["d4"]
+    await post("/api/scenes?light=all", {"name": "Mine"}, 400)
+    await post("/api/state?light=AA:BB:CC:DD:EE:09", {"on": True}, 404)
+
+    # They follow one screen together, read once for all, and one can stop alone.
+    monkeypatch.setattr(screen, "obstacle", lambda: "")
+    looks = []
+
+    async def sees(monitor, margins):
+        looks.append(monitor)
+        return Image.new("RGB", (screen.WIDE, screen.HIGH), GREEN)
+
+    server.screen.sight.look = sees
+    assert (await post("/api/screen?light=all", {"action": "toggle"}))["screen"]["on"]
+    assert len(server.sights) == 1 and len({id(unit.screen.sight) for unit in server.units}) == 1
+    await until(lambda: fake.colors[0] == GREEN and others[string].colors[0] == GREEN and others[bulb].points["d5"].startswith("0078"))
+    now = await post(f"/api/screen?light={string}", {"action": "off"})
+    assert [one["screen"] for one in now["lights"]] == [True, True, False]
+    await post("/api/screen?light=all", {"options": {"parts": []}}, 400)
+    assert not (await post("/api/screen?light=all", {"action": "toggle"}))["screen"]["on"]
+
+    # A light that can't do it keeps following the screen.
+    await post("/api/screen?light=all", {"action": "on"})
+    await post("/api/music?light=all", {"on": True})
+    await until(lambda: [unit.screen.on for unit in server.units] == [False, True, False])
+    await post("/api/music?light=all", {"on": False})
+    assert not (await post("/api/screen?light=all", {"action": "off"}))["screen"]["on"]
+
+    # A page shows the light it asks for.
+    async with http.ws_connect("/api/ws") as page:
+        assert (await page.receive_json())["strip"]["address"] == first
+        await page.send_str(f"light {string}")
+        async with asyncio.timeout(3):
+            while (await page.receive_json()).get("strip", {}).get("address") != string:
+                pass
+
+    # Kept on disk. When the first one leaves, the next one takes its place for the other programs.
+    kept = Settings(server.settings.path)
+    assert [one["strip"] for one in kept["others"]] == [bulb, string] and kept["others"][0]["profiles"] is kept["profiles"]
+    await post("/api/screen", {"options": {"monitor": 2, "parts": [{"side": "top", "first": 1, "last": 25}]}})
+    now = await post("/api/disconnect", {})
+    assert [one["address"] for one in now["lights"]] == [bulb, string] and server.settings["name"] == "Desk"
+    assert server.screen.options["monitor"] == 0 and server.settings["screen"]["parts"] == []
+    await until(lambda: server.light.status == "connected")
+    now = await post(f"/api/disconnect?light={string}", {})
+    assert [one["address"] for one in now["lights"]] == [bulb] and Settings(server.settings.path)["others"] == []
+
+
+def test_first_light_trades_places():
+    settings = Settings(None)
+    settings.update(strip="A", name="Desk")
+    settings.add("B", "Shelf")
+    settings.lead("B")
+    assert (settings["strip"], settings["name"]) == ("B", "Shelf") and [(one["strip"], one["name"]) for one in settings["others"]] == [("A", "Desk")]
+    settings.lead("C")
+    assert settings["strip"] == "C" and len(settings["others"]) == 1

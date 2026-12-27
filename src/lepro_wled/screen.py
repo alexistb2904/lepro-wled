@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import colorsys
+import json
 import logging
 import math
 import os
@@ -24,6 +25,8 @@ SOFT = 4
 DEPTH = 0.3
 BARS_LAST = 1.5
 SHARE_AGAIN = 30
+# Several lights that follow one screen share a picture this fresh.
+SAME = 0.02
 DRAFT = 15
 PATIENCE = 8
 TEST = (("sides", 6), ("top", 5), ("tour", 12), ("sunset", 6), ("black", 3))
@@ -237,25 +240,31 @@ def bars_of(picture: Image.Image) -> tuple[int, int] | None:
     return out[1], out[0]
 
 
+# Windows and X11 want a screen read from one same thread, and several lights share it.
+READER = ThreadPoolExecutor(1, "screen")
+
+
 class Sight:
-    """Reads a screen, always from the same thread, as Windows and X11 want it."""
+    """Reads a part of a screen."""
 
     def __init__(self) -> None:
-        self.pool = ThreadPoolExecutor(1, "screen")
+        self.tries = 0
         self.display = self.shared = self.shrunk = None
         self.retry, self.full = -math.inf, False
+        self.users: set[Follow] = set()
         self.last: Image.Image | None = None
+        self.at = -math.inf
         self.bars, self.guess, self.since = (0, 0), (0, 0), 0.0
         self.cut: tuple | None = None
 
     async def look(self, monitor: int, margins: dict) -> Image.Image:
-        return await asyncio.get_running_loop().run_in_executor(self.pool, self._look, monitor, margins)
+        return await asyncio.get_running_loop().run_in_executor(READER, self._look, monitor, margins)
 
     async def monitors(self) -> list[dict]:
-        return await asyncio.get_running_loop().run_in_executor(self.pool, self._monitors)
+        return await asyncio.get_running_loop().run_in_executor(READER, self._monitors)
 
     async def close(self) -> None:
-        await asyncio.get_running_loop().run_in_executor(self.pool, self._close)
+        await asyncio.get_running_loop().run_in_executor(READER, self._close)
 
     def film(self, picture: Image.Image) -> Image.Image:
         """The picture without the black bars of a film. New bars have to last, or a dark scene would pass for them."""
@@ -297,6 +306,8 @@ class Sight:
         return next((m for m in every if m.get("is_primary")), every[0])
 
     def _look(self, monitor: int, margins: dict) -> Image.Image:
+        if len(self.users) > 1 and self.last and time.monotonic() - self.at < SAME:
+            return self.last
         area = inside(self._area(monitor), margins)
         if sys.platform == "win32":
             picture = self._windows(area)
@@ -306,6 +317,7 @@ class Sight:
         # The same object for the same picture is what tells the rest that there is nothing to do.
         if picture is not self.last and picture != self.last:
             self.last = picture
+        self.at = time.monotonic()
         return self.last
 
     def _windows(self, area: dict) -> Image.Image:
@@ -313,11 +325,13 @@ class Sight:
             self._unshare(0)
         if not self.shared and time.monotonic() >= self.retry:
             try:
-                self.shared, self.full = Shared(area), False
+                self.shared, self.full, self.tries = Shared(area), False, 0
             except OSError as error:
                 self.full = isinstance(error, Full)
                 # Windows shares a screen with four programs at most, and never one that is turned.
-                self.retry = time.monotonic() + SHARE_AGAIN
+                # The first refusal may only be another light that has not let go of the screen yet.
+                self.retry = time.monotonic() + (SHARE_AGAIN if self.tries else 1)
+                self.tries += 1
         if self.shared:
             try:
                 return self.shared.grab()
@@ -338,12 +352,14 @@ class Sight:
             if one:
                 one.close()
         self.display = self.shared = self.shrunk = self.last = self.cut = None
-        self.retry, self.full = -math.inf, False
+        self.retry, self.full, self.tries = -math.inf, False, 0
 
 
 class Follow:
-    def __init__(self, light: Light) -> None:
-        self.light, self.sight = light, Sight()
+    def __init__(self, light: Light, sights: dict[str, Sight] | None = None) -> None:
+        self.light = light
+        # One reader for each part of a screen, whatever the number of lights that follow it.
+        self.sights = {} if sights is None else sights
         self.on = False
         self.testing: float | None = None
         self.draft: tuple[list[Color], float, bool] | None = None
@@ -356,6 +372,19 @@ class Follow:
             self.options = clean(light.settings["screen"])
         except ValueError:
             self.options = clean({})
+        self.sight = self._sight()
+
+    def _sight(self) -> Sight:
+        key = json.dumps([self.options["monitor"], self.options["margins"]], sort_keys=True)
+        if key not in self.sights:
+            self.sights[key] = Sight()
+        return self.sights[key]
+
+    async def _leave(self, sight: Sight) -> None:
+        sight.users.discard(self)
+        if not sight.users:
+            # Windows shares a screen with four programs: the place goes back at once.
+            await sight.close()
 
     @property
     def busy(self) -> bool:
@@ -366,6 +395,8 @@ class Follow:
         if patch.keys() - known:
             raise ValueError(f"known options: {', '.join(known)}")
         self.options = clean(self.options | patch)
+        if not self.task:
+            self.sight = self._sight()
         self.light.settings["screen"] = self.options
         self.light.settings.save()
         self.light.changed()
@@ -380,7 +411,8 @@ class Follow:
                 await self.sight.look(self.options["monitor"], self.options["margins"])
                 self._drive(on=True)
             except Exception as error:
-                await self.sight.close()
+                if not self.sight.users:
+                    await self.sight.close()
                 raise error if isinstance(error, Unreachable) else OSError(f"The screen can't be read: {error}") from error
         elif action == "test":
             self.patience = time.monotonic() + PATIENCE
@@ -417,8 +449,7 @@ class Follow:
 
     async def close(self) -> None:
         await self.stop()
-        await self.sight.close()
-        self.sight.pool.shutdown(wait=False)
+        await self._leave(self.sight)
 
     def _expire(self, now: float) -> None:
         if self.testing is not None and now - self.testing >= sum(length for _, length in TEST):
@@ -430,6 +461,8 @@ class Follow:
         seen: tuple = ()
         aim: list[Color] = []
         self.colors = None
+        self.sight = self._sight()
+        self.sight.users.add(self)
         try:
             while self.light.driver == "screen":
                 began, options = time.monotonic(), self.options
@@ -446,6 +479,10 @@ class Follow:
                             self.testing = began
                         picture, step = test_picture(began - self.testing)
                     else:
+                        if self.sight is not (wanted := self._sight()):
+                            await self._leave(self.sight)
+                            self.sight = wanted
+                            wanted.users.add(self)
                         picture = await self.sight.look(options["monitor"], options["margins"])
                         if options["bars"]:
                             picture = self.sight.film(picture)
@@ -485,8 +522,7 @@ class Follow:
             self.on, self.testing, self.draft = False, None, None
             self.picture, self.colors, self.error, self.step = None, None, "", ""
             self.light.release("screen")
-            # Windows shares a screen with four programs: the place goes back at once.
-            await asyncio.shield(self.sight.close())
+            await asyncio.shield(self._leave(self.sight))
 
     def status(self) -> dict:
         return {

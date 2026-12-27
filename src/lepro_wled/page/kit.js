@@ -38,8 +38,13 @@ export async function call(method, path, body) {
 	return said;
 }
 
+// The light the orders are for: an address, "all", or nothing for the first one.
+export const aim = { light: "" };
+const aimed = (path) => (path.includes("?light=") ? path : `${path}?light=${encodeURIComponent(aim.light)}`);
+export const read = (path) => call("GET", aimed(path));
+
 export const act = (path, body = {}, method = "POST") =>
-	call(method, path, body).then(
+	call(method, aimed(path), body).then(
 		(said) => {
 			complain("");
 			return said;
@@ -49,7 +54,8 @@ export const act = (path, body = {}, method = "POST") =>
 
 // A slider or a brush asks far more often than a strip can follow: one request at a time, and only the newest waits.
 const lanes = new Map();
-export function push(path, body) {
+export function push(where, body) {
+	const path = aimed(where);
 	const key = path + Object.keys(body).sort();
 	const lane = lanes.get(key);
 	if (lane) {

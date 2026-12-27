@@ -1,5 +1,5 @@
 import { ASPECT, arrange, dragZone, edgeZone, past, REACH, same, settle, slideAlong, stretch, zoneOf, zonesOf } from "./around.js";
-import { $, $$, act, arrows, call, choose, complain, drained, icon, make, push, slide, Tape } from "./kit.js";
+import { $, $$, act, arrows, choose, complain, drained, icon, make, push, read, slide, Tape } from "./kit.js";
 
 const LIVE = 100;
 const ZOOM = 8;
@@ -302,7 +302,7 @@ async function look() {
 		return;
 	}
 	looking = true;
-	const view = await call("GET", "/api/screen/view").catch(() => null);
+	const view = await read("/api/screen/view").catch(() => null);
 	if (view) {
 		const ink = $("#picture").getContext("2d");
 		if (view.pixels) {
@@ -323,7 +323,7 @@ function light(colors) {
 }
 
 async function monitors() {
-	const found = await call("GET", "/api/screen").catch((error) => complain(error.message));
+	const found = await read("/api/screen").catch((error) => complain(error.message));
 	if (!found) return;
 	$("#which").replaceChildren(make("option", { value: 0 }, "Main screen"), ...found.monitors.map((m) => make("option", { value: m.id }, `Screen ${m.id}: ${m.name}, ${m.width} × ${m.height}`)));
 	$("#which").value = found.options.monitor;
@@ -334,6 +334,12 @@ export function shown(visible) {
 	open = visible;
 	if (!open) turn(false);
 	if (open && !looking) look();
+}
+
+// Before another light is picked: what was being edited belongs to this one.
+export function leave() {
+	turn(false);
+	edited = 0;
 }
 
 export function update(state) {

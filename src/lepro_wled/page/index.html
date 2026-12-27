@@ -30,7 +30,9 @@
 		<h1 id="name">Lepro strip</h1>
 		<p id="state" role="status">Connecting to the server</p>
 	</div>
-	<div class="wall">
+	<div id="lights" class="lights" role="radiogroup" aria-label="Light to control" hidden></div>
+	<ul id="every" class="bars"></ul>
+	<div class="wall single">
 		<canvas id="glow" width="25" height="1" aria-hidden="true"></canvas>
 		<div id="tape" class="tape" role="group" aria-label="LEDs of the strip, from the first to the last. Arrow keys move, Space paints, Shift and an arrow key paint along the way."></div>
 	</div>
@@ -46,7 +48,7 @@
 	<button type="button" role="tab" id="tab-screen" aria-controls="screen"><svg><use href="#i-screen"/></svg>Screen</button>
 	<button type="button" role="tab" id="tab-music" aria-controls="music"><svg><use href="#i-music"/></svg>Music</button>
 	<button type="button" role="tab" id="tab-programs" aria-controls="programs"><svg><use href="#i-programs"/></svg>Programs</button>
-	<button type="button" role="tab" id="tab-strip" aria-controls="strip"><svg><use href="#i-strip"/></svg>Strip</button>
+	<button type="button" role="tab" id="tab-strip" aria-controls="strip"><svg><use href="#i-strip"/></svg>Setup</button>
 </nav>
 
 <p id="alert" role="alert" hidden></p>
@@ -55,7 +57,7 @@
 <section id="light" role="tabpanel" aria-labelledby="tab-light" hidden>
 	<div class="column">
 		<h2>Color</h2>
-		<div class="switch" role="radiogroup" aria-label="What a color changes">
+		<div class="switch" id="reach" role="radiogroup" aria-label="What a color changes">
 			<button type="button" role="radio" data-reach="all">Whole strip</button>
 			<button type="button" role="radio" data-reach="one">LED by LED</button>
 		</div>
@@ -64,12 +66,13 @@
 			<div id="swatches" class="swatches"></div>
 		</div>
 		<p class="hint" id="reach-hint"></p>
-		<h3>Palettes</h3>
+		<h3 id="palettes-title">Palettes</h3>
 		<div id="palettes" class="palettes"></div>
-		<h3>White</h3>
-		<label class="slider kelvin"><span>Temperature</span><input type="range" id="kelvin" step="50"><output></output></label>
+		<h3 id="white-title">White</h3>
+		<button type="button" class="btn" id="warm" aria-pressed="false" hidden>Warm white</button>
+		<label class="slider kelvin" id="kelvin-row"><span>Temperature</span><input type="range" id="kelvin" step="50"><output></output></label>
 	</div>
-	<div class="column">
+	<div class="column" id="effect-column">
 		<h2>Effect</h2>
 		<div id="effects" class="effects" role="radiogroup" aria-label="Effect"></div>
 		<p class="hint" id="effect-help"></p>
@@ -79,7 +82,7 @@
 			<button type="button" role="radio" data-reverse="true">Backward</button>
 		</div>
 	</div>
-	<div class="whole">
+	<div class="whole single">
 		<h2>Your scenes</h2>
 		<div id="scenes" class="scenes"></div>
 		<form id="keep" class="inline"><input id="scene-name" maxlength="40" placeholder="Name of the scene" aria-label="Name of the scene" required autocomplete="off"><button class="btn">Save the current look</button></form>
@@ -92,7 +95,8 @@
 		<p class="note" id="obstacle" hidden></p>
 		<p class="note" id="slow" hidden>Other programs already use every fast way to read the screen that Windows allows, so a slower method is in use. Close a recording or streaming app, and the fast one comes back by itself.</p>
 		<p class="note" id="screen-error" hidden></p>
-		<div class="around" id="around">
+		<p class="hint together">Every light follows the screen at once, each from its own place around it. To set where its LEDs are, pick a light at the top.</p>
+		<div class="around single" id="around">
 			<div class="room" id="room"><div class="monitor" id="monitor"><canvas id="picture" width="64" height="36" aria-hidden="true"></canvas><p id="step" role="status"></p></div></div>
 			<div class="zoom">
 				<button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
@@ -100,7 +104,7 @@
 				<button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
 			</div>
 		</div>
-		<div class="picked" id="picked" role="group" aria-labelledby="picked-name">
+		<div class="picked single" id="picked" role="group" aria-labelledby="picked-name">
 			<div class="head"><strong id="picked-name"></strong><button type="button" class="btn small" id="auto">Automatic area</button></div>
 			<label class="slider"><span>Distance from the screen</span><input type="range" id="far" min="0" max="100"><output></output></label>
 			<fieldset class="margins"><legend>Position along the side, in percent</legend>
@@ -117,14 +121,14 @@
 		</div>
 		<div class="acts">
 			<button type="button" class="btn main" id="follow"></button>
-			<button type="button" class="btn" id="try"></button>
+			<button type="button" class="btn single" id="try"></button>
 			<span class="hint" id="follow-rate"></span>
 		</div>
-		<div class="head"><h3>Where the LEDs are</h3><button type="button" class="btn small" id="preview" aria-pressed="false"></button></div>
-		<div id="brushes" class="brushes" role="radiogroup" aria-label="Side of the screen"></div>
-		<div id="layout" class="tape" role="group" aria-label="LEDs of the strip, from the first to the last. Arrow keys move, Space paints, Shift and an arrow key paint along the way."></div>
-		<p class="hint">Pick a side, then press or drag over the LEDs that are on it. With the preview on, the strip shows the same colors. Pull the round handles on the drawing to where your LEDs stop.</p>
-		<div id="runs" class="runs"></div>
+		<div class="head single"><h3>Where the LEDs are</h3><button type="button" class="btn small" id="preview" aria-pressed="false"></button></div>
+		<div id="brushes" class="brushes single" role="radiogroup" aria-label="Side of the screen"></div>
+		<div id="layout" class="tape single" role="group" aria-label="LEDs of the strip, from the first to the last. Arrow keys move, Space paints, Shift and an arrow key paint along the way."></div>
+		<p class="hint single">Pick a side, then press or drag over the LEDs that are on it. With the preview on, the strip shows the same colors. Pull the round handles on the drawing to where your LEDs stop.</p>
+		<div id="runs" class="runs single"></div>
 	</div>
 	<div class="column">
 		<h2>Settings</h2>
@@ -168,7 +172,7 @@
 <section id="programs" role="tabpanel" aria-labelledby="tab-programs" hidden>
 	<div class="column">
 		<h2>Hyperion, Home Assistant and others</h2>
-		<p>Other programs see this strip as a WLED device. Add a WLED device in them and give this address.</p>
+		<p>Other programs see your first light as a WLED device. Add a WLED device in them and give this address.</p>
 		<ul id="addresses" class="addresses"></ul>
 		<p class="note" id="port-note" hidden></p>
 		<p class="note" id="closed" hidden></p>
@@ -187,13 +191,14 @@
 <section id="strip" role="tabpanel" aria-labelledby="tab-strip" hidden>
 	<div class="column">
 		<h2>Connection</h2>
-		<div id="now"></div>
-		<div class="acts"><button type="button" class="btn main" id="scan">Look for strips</button></div>
+		<p class="together">Pick a light at the top to see its details, rename it or remove it.</p>
+		<div id="now" class="single"></div>
+		<div class="acts"><button type="button" class="btn main" id="scan">Look for lights</button></div>
 		<ul id="found" class="found"></ul>
 		<p class="hint">There is nothing to pair, on the strip or in the system. A strip talks to one device at a time, so close the Lepro app on your phone when yours does not show up.</p>
-		<form id="rename" class="inline"><input id="strip-name" maxlength="40" aria-label="Name of the strip" required autocomplete="off"><button class="btn">Rename</button></form>
+		<form id="rename" class="inline single"><input id="strip-name" maxlength="40" aria-label="Name of the strip" required autocomplete="off"><button class="btn">Rename</button></form>
 	</div>
-	<div class="column">
+	<div class="column single">
 		<h2>Raw scene</h2>
 		<form id="raw">
 			<textarea id="raw-text" rows="5" spellcheck="false" autocapitalize="off" aria-label="Raw scene"></textarea>

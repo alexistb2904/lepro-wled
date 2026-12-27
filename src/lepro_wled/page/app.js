@@ -1,5 +1,5 @@
 import { draw, rgb, still, warm } from "./effects.js";
-import { $, $$, act, arrows, call, choose, complain, icon, make, push, slide, Tape } from "./kit.js";
+import { $, $$, act, aim, arrows, call, choose, complain, icon, make, push, slide, Tape } from "./kit.js";
 import * as profiles from "./profiles.js";
 import * as screen from "./screen.js";
 
@@ -138,16 +138,75 @@ function addresses() {
 	$("#closed").textContent = `Another program already uses UDP ${state.share.closed.join(" and ")}, so streams sent there do not reach the strip.`;
 }
 
-const DRIVERS = { stream: (by) => `A program at ${by} is driving the strip.`, screen: () => "The strip follows the screen." };
+const DRIVERS = { stream: (by) => `A program at ${by} is driving the strip.`, screen: () => (every() ? "Your lights follow the screen." : "It follows the screen.") };
 function driver() {
 	const { kind, by, held } = state.driver;
 	const box = $("#driver");
 	box.hidden = !kind && !held;
-	if (kind) $("p", box).textContent = `${state.screen.testing ? "The test is playing." : state.screen.trying ? "The strip shows a color of your profile." : state.screen.painting ? "The strip shows the sides you paint." : DRIVERS[kind](by)}${state.screen.painting || state.screen.trying ? "" : ` ${state.fps} ${state.fps === 1 ? "picture" : "pictures"} per second.`}`;
+	if (kind) $("p", box).textContent = `${state.screen.testing ? "The test is playing." : state.screen.trying ? "The strip shows a color of your profile." : state.screen.painting ? "The strip shows the sides you paint." : DRIVERS[kind](by)}${state.screen.painting || state.screen.trying || every() ? "" : ` ${state.fps} ${state.fps === 1 ? "picture" : "pictures"} per second.`}`;
 	else $("p", box).textContent = "Another program is streaming, and your own look stays.";
-	$("button", box).textContent = kind ? "Take the strip back" : "Let it drive the strip";
+	$("button", box).textContent = kind ? (every() ? "Take them back" : "Take it back") : "Let it stream";
 	$("#stream-now").textContent = kind === "stream" ? `${by} sends pictures. ${state.fps} per second reach the strip.` : "No program is sending pictures.";
 	screen.pace(state);
+}
+
+const amount = ({ leds, string }) => `${leds} ${string ? (leds === 1 ? "bulb" : "bulbs") : leds === 1 ? "LED" : "LEDs"}`;
+
+// Only what the connected light has. A light that is away keeps the controls of a strip.
+function fit({ white, string, plain }) {
+	$("#white-title").hidden = white === "none";
+	$("#kelvin-row").hidden = white !== "adjustable";
+	$("#warm").hidden = white !== "warm";
+	$("#warm").setAttribute("aria-pressed", state.mode === "white");
+	$("#reach").hidden = $("#reach-hint").hidden = plain || every();
+	$("#palettes-title").hidden = $("#palettes").hidden = $("#effect-column").hidden = $("#tab-music").hidden = plain;
+	$("[data-reach=one]").textContent = string ? "Bulb by bulb" : "LED by LED";
+	if (plain && reach !== "all") setReach("all");
+	if (plain && tab === "music") open("light");
+}
+
+const every = () => aim.light === "all";
+const here = () => aim.light || state.lights[0]?.address || "";
+
+function pickLight(address) {
+	if (address === aim.light) return;
+	screen.leave();
+	aim.light = address;
+	painted = null;
+	if (every()) setReach("all");
+	if (socket?.readyState === 1) socket.send(`light ${address}`);
+	if (tab === "screen") screen.shown(true);
+}
+
+const barOf = (one) => (!one.on || one.status !== "connected" ? "" : one.kelvin && !one.screen ? `rgb(${warm(one.kelvin).map(Math.round)})` : one.colors.length ? across(one.colors) : "");
+
+function drawLights() {
+	const { lights } = state;
+	if (aim.light && !every() && !lights.some((one) => one.address === aim.light)) pickLight("");
+	if (every() && lights.length < 2) pickLight("");
+	document.body.toggleAttribute("data-every", every());
+	const box = $("#lights");
+	box.hidden = lights.length < 2;
+	const current = aim.light || lights[0]?.address;
+	const wanted = lights.length < 2 ? [] : [{ address: "all", name: "All lights" }, ...lights];
+	if (box.dataset.shown !== JSON.stringify(wanted.map((one) => [one.address, one.name]))) {
+		box.dataset.shown = JSON.stringify(wanted.map((one) => [one.address, one.name]));
+		box.replaceChildren(...wanted.map((one) => make("button", { type: "button", role: "radio", value: one.address, onclick: () => pickLight(one.address) }, one.name)));
+	}
+	choose($$("button", box), (b) => b.value === current);
+	drawBars();
+}
+
+function drawBars() {
+	const box = $("#every");
+	if (!every()) return;
+	if (box.children.length !== state.lights.length) box.replaceChildren(...state.lights.map(() => make("li", {}, make("span"), make("i"), make("small"))));
+	state.lights.forEach((one, i) => {
+		const [name, bar, note] = box.children[i].children;
+		name.textContent = one.name;
+		bar.style.background = barOf(one);
+		note.textContent = one.status !== "connected" ? STATES[one.status] : one.screen ? "Follows the screen" : one.on ? "On" : "Off";
+	});
 }
 
 const painting = () => ["scene", "color"].includes(state.mode);
@@ -155,10 +214,12 @@ const painting = () => ["scene", "color"].includes(state.mode);
 function render() {
 	const { strip } = state;
 	const ready = online && strip.status === "connected";
-	document.title = state.name;
-	$("#name").textContent = state.name;
-	const more = strip.status === "connected" ? `${strip.model ? `, ${strip.model}` : ""}, ${strip.leds} LEDs` : strip.error ? `. ${strip.error}` : "";
-	$("#state").textContent = online ? STATES[strip.status] + more + (state.demo ? ", simulated" : "") : "The server does not answer. Trying again.";
+	drawLights();
+	drawFound();
+	document.title = $("#name").textContent = every() ? "All lights" : state.name;
+	const more = strip.status === "connected" ? `${strip.model ? `, ${strip.model}` : ""}${strip.plain ? "" : `, ${amount(strip)}`}` : strip.error ? `. ${strip.error}` : "";
+	const linked = state.lights.filter((one) => one.status === "connected").length;
+	$("#state").textContent = online && every() ? `${linked} of ${state.lights.length} connected${state.demo ? ", simulated" : ""}` : online ? STATES[strip.status] + more + (state.demo ? ", simulated" : "") : "The server does not answer. Trying again.";
 	$("#state").dataset.kind = online ? strip.status : "lost";
 	$(".stage").toggleAttribute("data-off", !ready || (!state.on && !state.driver.kind));
 	$("#power").setAttribute("aria-pressed", state.on);
@@ -167,6 +228,7 @@ function render() {
 	if (painted && Date.now() - painted.at > 1200) painted = null;
 	$("#brightness").show(state.brightness);
 	$("#speed").show(state.speed);
+	fit(strip);
 	$("#kelvin").show(state.kelvin || 4000);
 	$("#kelvin").classList.toggle("unused", !state.kelvin);
 	choose($$("#effects button"), (b) => painting() && b.value === state.effect);
@@ -193,16 +255,16 @@ function render() {
 	$("#listen").replaceChildren(icon(music.on ? "stop" : "music"), music.on ? "Stop the music mode" : "Start the music mode");
 	$("#animation").value = music.animation;
 	$("#sensitivity").show(music.sensitivity);
-	if (!music.on) hush();
+	if (!music.on && ear?.light === here()) hush();
 	else if (document.activeElement !== $("#ear")) $("#ear").value = music.source === "strip" ? "strip" : $("#ear").value === "strip" ? "mic" : $("#ear").value;
 	earHint();
 	$("#share").checked = state.share.on;
 	$("#rate").show(state.rate);
-	const facts = [["Address", strip.address], ["Model", strip.model || "unknown"], ["Firmware", strip.firmware || "unknown"], ["LEDs", strip.leds], ["Support", SUPPORT[strip.support]]];
+	const facts = [["Address", strip.address], ["Model", strip.model || "unknown"], ["Firmware", strip.firmware || "unknown"], [strip.string ? "Bulbs" : "LEDs", strip.leds], ["Support", SUPPORT[strip.support]]];
 	$("#now").replaceChildren(
 		...(strip.status === "none"
 			? [make("p", {}, "No strip yet. Plug it in, then look for it.")]
-			: [make("dl", { className: "facts" }, ...(ready ? facts : facts.slice(0, 1)).flatMap(([k, v]) => [make("dt", {}, k), make("dd", {}, v)])), make("button", { type: "button", className: "btn", onclick: () => act("/api/disconnect") }, "Disconnect")]),
+			: [make("dl", { className: "facts" }, ...(ready ? facts : facts.slice(0, 1)).flatMap(([k, v]) => [make("dt", {}, k), make("dd", {}, v)])), make("button", { type: "button", className: "btn", onclick: part }, state.lights.length > 1 ? "Remove this light" : "Disconnect")]),
 	);
 	if (document.activeElement !== $("#strip-name")) $("#strip-name").value = state.name;
 	if (document.activeElement !== $("#raw-text")) $("#raw-text").value = state.scene;
@@ -216,33 +278,50 @@ function render() {
 	tape.name();
 }
 
-const SUPPORT = { tested: "Tested", expected: "Should work, never tried", limited: "Not a strip: power and brightness at most" };
+const SUPPORT = { tested: "Tested", expected: "Should work, never tried", limited: "Not a strip: power, brightness, one color and white. Never tried" };
 
 async function remove(scene) {
 	if (confirm(`Delete the scene "${scene.name}"?`)) await act(`/api/scenes/${scene.id}`, undefined, "DELETE");
 }
 
-async function find() {
-	const button = $("#scan");
-	button.disabled = true;
-	button.textContent = "Looking for strips";
-	$("#found").replaceChildren();
-	const said = await act("/api/scan");
-	button.disabled = false;
-	button.textContent = "Look for strips";
-	if (!said) return;
-	$("#found").replaceChildren(
-		...(said.found.length ? [] : [make("li", {}, "No Lepro strip can be heard. Either it has no power, or it is too far away, or another device is connected to it. Check the power, bring it closer, and close the Lepro app on your phone.")]),
-		...said.found.map((one) => {
-			const mine = one.address === state.strip.address && state.strip.status === "connected";
+let heard = null;
+
+function drawFound() {
+	if (!heard) return;
+	const box = $("#found");
+	const now = JSON.stringify([heard, state.lights.map((one) => one.address)]);
+	if (box.dataset.shown === now) return;
+	box.dataset.shown = now;
+	box.replaceChildren(
+		...(heard.length ? [] : [make("li", {}, "No Lepro light can be heard. Either it has no power, or it is too far away, or another device is connected to it. Check the power, bring it closer, and close the Lepro app on your phone.")]),
+		...heard.map((one) => {
+			const mine = state.lights.some((light) => light.address === one.address);
+			const add = async () => (await act("/api/connect", { address: one.address, add: true, name: one.model ? `Lepro ${one.model}` : "Lepro" })) && pickLight(one.address);
 			return make(
 				"li",
 				{},
 				make("div", {}, make("strong", {}, one.model ? `Lepro ${one.model}` : "Lepro light"), make("span", {}, `${one.address}, ${one.signal > -60 ? "strong" : one.signal > -80 ? "fair" : "weak"} signal`), make("span", {}, one.refusal || SUPPORT[one.support])),
-				mine ? make("span", { className: "hint" }, "Connected") : make("button", { type: "button", className: "btn", disabled: one.support === "refused", onclick: () => act("/api/connect", { address: one.address }) }, "Connect"),
+				mine ? make("span", { className: "hint" }, "Added") : make("button", { type: "button", className: "btn", disabled: one.support === "refused", onclick: add }, state.lights.length ? "Add" : "Connect"),
 			);
 		}),
 	);
+}
+
+const part = () => (state.lights.length < 2 || confirm(`Remove "${state.name}"? Its scenes and its place around the screen are deleted.`)) && act("/api/disconnect");
+
+async function find() {
+	const button = $("#scan");
+	button.disabled = true;
+	button.textContent = "Looking for lights";
+	heard = null;
+	$("#found").replaceChildren();
+	const said = await act("/api/scan");
+	button.disabled = false;
+	button.textContent = "Look for lights";
+	if (!said) return;
+	heard = said.found;
+	delete $("#found").dataset.shown;
+	drawFound();
 }
 
 function earHint() {
@@ -259,6 +338,9 @@ function hush() {
 }
 
 async function hark(kind) {
+	const light = here();
+	// The sound of this page goes to one light, or to all of them.
+	if (ear && ear.light !== light) act(`/api/music?light=${ear.light}`, { on: false });
 	hush();
 	const media = navigator.mediaDevices;
 	if (!media) throw new Error("The browser only gives the sound to a page opened at 127.0.0.1 or localhost.");
@@ -281,10 +363,10 @@ async function hark(kind) {
 		const power = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
 		const level = Math.min(100, Math.round(Math.sqrt(power) * 1.6 * (40 + state.music.sensitivity)));
 		$("#loud").value = level;
-		if (socket?.readyState === 1) socket.send(String(level));
+		if (socket?.readyState === 1) socket.send(`${level} ${light}`);
 	}, 60);
-	stream.getAudioTracks()[0].addEventListener("ended", () => act("/api/music", { on: false }));
-	ear = { stream, context, timer };
+	stream.getAudioTracks()[0].addEventListener("ended", () => act(`/api/music?light=${light}`, { on: false }));
+	ear = { light, stream, context, timer };
 	$("#loud").hidden = false;
 }
 
@@ -292,7 +374,7 @@ async function music(on) {
 	const kind = $("#ear").value;
 	try {
 		if (on && kind !== "strip") await hark(kind);
-		else hush();
+		else if (ear?.light === here()) hush();
 	} catch (error) {
 		return complain(error.message);
 	}
@@ -302,14 +384,18 @@ async function music(on) {
 
 function listen() {
 	socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`);
+	socket.addEventListener("open", () => aim.light && socket.send(`light ${aim.light}`));
 	socket.addEventListener("message", (e) => {
 		const said = JSON.parse(e.data);
 		if (said.strip) {
+			// Sent just before another light was picked.
+			if (aim.light && !every() && said.strip.address !== aim.light && said.lights.some((one) => one.address === aim.light)) return;
 			state = said;
 			online = true;
 			render();
 		} else {
 			Object.assign(state, said);
+			drawBars();
 			driver();
 			frame();
 		}
@@ -327,6 +413,7 @@ function wire() {
 	const picked = ["light", "screen", "music", "programs", "strip"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "light";
 	for (const b of $$("[role=tab]")) b.addEventListener("click", () => open(b.getAttribute("aria-controls")));
 	arrows($("nav"), "[role=tab]");
+	arrows($("#lights"), "button");
 	for (const group of $$("[role=radiogroup]")) if (group.id !== "brushes") arrows(group, "[role=radio]");
 	$("#power").addEventListener("click", () => act("/api/state", { on: !state.on }));
 	slide($("#brightness"), (brightness) => change({ brightness }), (v) => `${v} %`);
@@ -336,6 +423,10 @@ function wire() {
 		painted = null;
 		change({ kelvin });
 	}, (v) => `${v} K`);
+	$("#warm").addEventListener("click", () => {
+		painted = null;
+		change({ kelvin: catalog.kelvin[0] });
+	});
 	slide($("#rate"), (rate) => push("/api/settings", { rate }));
 	slide($("#sensitivity"), (sensitivity) => state.music.on && push("/api/music", { on: true, sensitivity }));
 	for (const b of $$("[data-reach]")) b.addEventListener("click", () => setReach(b.dataset.reach));
